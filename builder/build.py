@@ -543,19 +543,23 @@ def curb_faces(poly, col, lname):
 
 
 NWALK = [0, 0]
-_lft = unary_union(lifted_parts) if lifted_parts else Polygon()
-if CWALK is not None and not CWALK.is_empty:
-    cw = CWALK.difference(road_u)
-    if not _lft.is_empty: cw = cw.difference(_lft.buffer(1))
-    cw = cw.buffer(0)
-    flat_poly(cw, CURB_Y1, [198, 198, 192], 'walk'); curb_faces(cw.simplify(0.1), [232, 232, 228], 'walk')
-    NWALK[0] = round(cw.area)
-    sw_u = sw_u.difference(CWALK.buffer(3))          # (OSM's sidewalk lines only where the city has none)
-if CISL is not None and not CISL.is_empty:
-    ci = CISL if _lft.is_empty else CISL.difference(_lft.buffer(1))
-    ci = ci.buffer(0)
-    flat_poly(ci, CURB_Y1, [104, 138, 86], 'walk'); curb_faces(ci.simplify(0.1), [232, 232, 228], 'walk')
-    NWALK[1] = round(ci.area)
+try:
+    NWALK = [0, 0]
+    _lft = unary_union(lifted_parts) if lifted_parts else Polygon()
+    if CWALK is not None and not CWALK.is_empty:
+        cw = CWALK.difference(road_u)
+        if not _lft.is_empty: cw = cw.difference(_lft.buffer(1))
+        cw = cw.buffer(0)
+        flat_poly(cw, CURB_Y1, [198, 198, 192], 'walk'); curb_faces(cw.simplify(0.1), [232, 232, 228], 'walk')
+        NWALK[0] = round(cw.area)
+        sw_u = sw_u.difference(CWALK.buffer(3))          # (OSM's sidewalk lines only where the city has none)
+    if CISL is not None and not CISL.is_empty:
+        ci = CISL if _lft.is_empty else CISL.difference(_lft.buffer(1))
+        ci = ci.buffer(0)
+        flat_poly(ci, CURB_Y1, [104, 138, 86], 'walk'); curb_faces(ci.simplify(0.1), [232, 232, 228], 'walk')
+        NWALK[1] = round(ci.area)
+except Exception as _e:                                          # (a new step-2 piece never breaks a build)
+    print('sidewalks skipped:', _e, flush=True)
 print('city sidewalks m2', NWALK[0], 'islands m2', NWALK[1], flush=True)
 flat_poly(sw_u, 0.12, [168, 168, 162], 'walk')
 
@@ -868,38 +872,42 @@ def barrier(P, Y):
 
 
 NBAR = 0
-for i in DIV:
-    rd = roads[i]
-    if rd['cls'] not in ('motorway', 'trunk') or rd['sub'] == 'link': continue
-    ss, pts, _ = prof[i]; run_P = []; run_Y = []
-    def _flush():
-        global NBAR
-        if len(run_P) >= 4:
-            barrier(np.array(run_P), np.array(run_Y)); NBAR += 1
-            if NBAR <= 5: print('audit: median barrier %d m at %.5f,%.5f' % (4 * len(run_P), LAT0 - run_P[0][1] / KY, run_P[0][0] / KX + LON0), flush=True)
-        run_P.clear(); run_Y.clear()
-    for s_ in np.arange(2.0, ss[-1] - 2.0, 4.0):
-        P_ = PLINE[i].interpolate(s_); k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
-        t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); hi = float(np.interp(s_, ss, H[i])); wi = float(np.interp(s_, ss, WJ[i])) if hasattr(WJ[i], '__len__') else float(WJ[i])
-        hit = None
-        for m_ in OW_T.query(P_.buffer(25)):
-            j = OW_I[m_]
-            if j == i or roads[j]['cls'] not in ('motorway', 'trunk'): continue
-            sj = PLINE[j].project(P_); hj = float(np.interp(sj, prof[j][0], H[j]))
-            if abs(hj - hi) > 1.0: continue
-            pj = prof[j][1]; kj = min(len(pj) - 2, int(np.searchsorted(prof[j][0], sj, side='right')) - 1)
-            u_ = pj[kj + 1] - pj[kj]; u_ = u_ / (np.linalg.norm(u_) + 1e-9)
-            if float(np.dot(t_, u_)) > -0.9: continue
-            wj_ = float(np.interp(sj, prof[j][0], WJ[j])) if hasattr(WJ[j], '__len__') else float(WJ[j])
-            Q_ = PLINE[j].interpolate(sj); dd = P_.distance(Q_); gap = dd - wi / 2 - wj_ / 2
-            if -0.5 < gap < 5.0 and (hit is None or dd < hit[0]): hit = (dd, j, Q_, hj, gap)
-        if hit and i < hit[1]:
-            dd, j, Q_, hj, gap = hit
-            # (the middle of the gap between the two inner edges)
-            v = np.array([Q_.x - P_.x, Q_.y - P_.y]) / (dd or 1); c = np.array([P_.x, P_.y]) + v * (wi / 2 + max(gap, 0) / 2)
-            run_P.append(c); run_Y.append((hi + hj) / 2)
-        else: _flush()
-    _flush()
+try:
+    NBAR = 0
+    for i in DIV:
+        rd = roads[i]
+        if rd['cls'] not in ('motorway', 'trunk') or rd['sub'] == 'link': continue
+        ss, pts, _ = prof[i]; run_P = []; run_Y = []
+        def _flush():
+            global NBAR
+            if len(run_P) >= 4:
+                barrier(np.array(run_P), np.array(run_Y)); NBAR += 1
+                if NBAR <= 5: print('audit: median barrier %d m at %.5f,%.5f' % (4 * len(run_P), LAT0 - run_P[0][1] / KY, run_P[0][0] / KX + LON0), flush=True)
+            run_P.clear(); run_Y.clear()
+        for s_ in np.arange(2.0, ss[-1] - 2.0, 4.0):
+            P_ = PLINE[i].interpolate(s_); k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
+            t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); hi = float(np.interp(s_, ss, H[i])); wi = float(np.interp(s_, ss, WJ[i])) if hasattr(WJ[i], '__len__') else float(WJ[i])
+            hit = None
+            for m_ in OW_T.query(P_.buffer(25)):
+                j = OW_I[m_]
+                if j == i or roads[j]['cls'] not in ('motorway', 'trunk'): continue
+                sj = PLINE[j].project(P_); hj = float(np.interp(sj, prof[j][0], H[j]))
+                if abs(hj - hi) > 1.0: continue
+                pj = prof[j][1]; kj = min(len(pj) - 2, int(np.searchsorted(prof[j][0], sj, side='right')) - 1)
+                u_ = pj[kj + 1] - pj[kj]; u_ = u_ / (np.linalg.norm(u_) + 1e-9)
+                if float(np.dot(t_, u_)) > -0.9: continue
+                wj_ = float(np.interp(sj, prof[j][0], WJ[j])) if hasattr(WJ[j], '__len__') else float(WJ[j])
+                Q_ = PLINE[j].interpolate(sj); dd = P_.distance(Q_); gap = dd - wi / 2 - wj_ / 2
+                if -0.5 < gap < 5.0 and (hit is None or dd < hit[0]): hit = (dd, j, Q_, hj, gap)
+            if hit and i < hit[1]:
+                dd, j, Q_, hj, gap = hit
+                # (the middle of the gap between the two inner edges)
+                v = np.array([Q_.x - P_.x, Q_.y - P_.y]) / (dd or 1); c = np.array([P_.x, P_.y]) + v * (wi / 2 + max(gap, 0) / 2)
+                run_P.append(c); run_Y.append((hi + hj) / 2)
+            else: _flush()
+        _flush()
+except Exception as _e:                                          # (a new step-2 piece never breaks a build)
+    print('median barriers skipped:', _e, flush=True)
 print('highway median barriers', NBAR, 'highway halves checked', sum(1 for i in DIV if roads[i]['cls'] in ('motorway', 'trunk')), flush=True)
 
 for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
@@ -933,44 +941,52 @@ def _arrow_shape(code):
     if 'L' in code or 'l' in code: parts += [box(-0.12, 2.1, 1.0, 2.35), head(1.0, 2.225, -90)]
     if 'R' in code or 'r' in code: parts += [box(-1.0, 2.1, 0.12, 2.35), head(-1.0, 2.225, 90)]
     return unary_union(parts)
-ARROWS = {}
 NARROW = 0
-for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
-    if not rd['ow'] or rd['sub'] in ('driveway', 'parking_aisle', 'alley') or rd['cls'] in ('service', 'living_street'): continue
-    if ss[-1] < 30 or float(np.max(h)) > 0.3: continue
-    tl = rd.get('tl') or ''; codes = tl.split('|') if tl else []
-    if not codes and rd['cls'] in ('motorway', 'trunk'): continue      # (highways: only where the lanes are mapped)
-    n = len(codes) or lanes_dir(rd); w = float(WJ[ri][-1]) if hasattr(WJ[ri], '__len__') else float(WJ[ri])
-    if n < 1 or w / n < 2.4: continue
-    s_ = ss[-1] - 14.0; k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
-    t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); nrm = np.array([-t_[1], t_[0]])
-    c0 = np.array([np.interp(s_, ss, pts[:, 0]), np.interp(s_, ss, pts[:, 1])])
-    if JZ is not None and JZ.contains(Point(*c0)): continue
-    ang = math.degrees(math.atan2(t_[1], t_[0])) - 90      # (shape's +y onto the driving direction)
-    shapes = []
-    for k in range(n):
-        code = codes[k] if codes else 'T'
-        if code not in ARROWS: ARROWS[code] = _arrow_shape(code)
-        sh = _rot(ARROWS[code], ang, origin=(0, 0))
-        o = -w / 2 + w / n * (k + 0.5); cx_, cz_ = c0 + nrm * o
-        shapes.append(_tr(sh, cx_, cz_))
-    flat_poly(unary_union(shapes), 0.1, WHITE, 'paint'); NARROW += n
+try:
+    ARROWS = {}
+    NARROW = 0
+    for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
+        if not rd['ow'] or rd['sub'] in ('driveway', 'parking_aisle', 'alley') or rd['cls'] in ('service', 'living_street'): continue
+        if ss[-1] < 30 or float(np.max(h)) > 0.3: continue
+        tl = rd.get('tl') or ''; codes = tl.split('|') if tl else []
+        if not codes and rd['cls'] in ('motorway', 'trunk'): continue      # (highways: only where the lanes are mapped)
+        n = len(codes) or lanes_dir(rd); w = float(WJ[ri][-1]) if hasattr(WJ[ri], '__len__') else float(WJ[ri])
+        if n < 1 or w / n < 2.4: continue
+        s_ = ss[-1] - 14.0; k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
+        t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); nrm = np.array([-t_[1], t_[0]])
+        c0 = np.array([np.interp(s_, ss, pts[:, 0]), np.interp(s_, ss, pts[:, 1])])
+        if JZ is not None and JZ.contains(Point(*c0)): continue
+        ang = math.degrees(math.atan2(t_[1], t_[0])) - 90      # (shape's +y onto the driving direction)
+        shapes = []
+        for k in range(n):
+            code = codes[k] if codes else 'T'
+            if code not in ARROWS: ARROWS[code] = _arrow_shape(code)
+            sh = _rot(ARROWS[code], ang, origin=(0, 0))
+            o = -w / 2 + w / n * (k + 0.5); cx_, cz_ = c0 + nrm * o
+            shapes.append(_tr(sh, cx_, cz_))
+        flat_poly(unary_union(shapes), 0.1, WHITE, 'paint'); NARROW += n
+except Exception as _e:                                          # (a new step-2 piece never breaks a build)
+    print('lane arrows skipped:', _e, flush=True)
 print('lane arrows', NARROW, flush=True)
 
 # (Nov 28, step 2) painted bike lanes (OpenStreetMap cycleway=lane / cycleway:right|left|both): a green strip along the
 # curb with a white line on the traffic side, like Montréal's painted lanes
 NBIKE = 0
-BIKEG = [72, 150, 92]
-for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
-    bk = rd.get('bk')
-    if not bk or len(pts) < 2: continue
-    w = WJ[ri] if hasattr(WJ[ri], '__len__') else np.full(len(pts), float(WJ[ri]))
-    if float(np.min(w)) < 6: continue                       # (too narrow to paint a lane in)
-    for sg in ((1, -1) if bk == 'B' else (1,) if bk == 'R' else (-1,)):
-        # (right of the way's direction is +: the same side convention as the lane lines)
-        o_mid = sg * (w / 2 - 1.05); o_line = sg * (w / 2 - 1.85)
-        dashes(pts, h, o_mid, 1, 0, 0.75, BIKEG, ri); dashes(pts, h, o_line, 1, 0, 0.07, WHITE, ri)
-    NBIKE += 1
+try:
+    NBIKE = 0
+    BIKEG = [72, 150, 92]
+    for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
+        bk = rd.get('bk')
+        if not bk or len(pts) < 2: continue
+        w = WJ[ri] if hasattr(WJ[ri], '__len__') else np.full(len(pts), float(WJ[ri]))
+        if float(np.min(w)) < 6: continue                       # (too narrow to paint a lane in)
+        for sg in ((1, -1) if bk == 'B' else (1,) if bk == 'R' else (-1,)):
+            # (right of the way's direction is +: the same side convention as the lane lines)
+            o_mid = sg * (w / 2 - 1.05); o_line = sg * (w / 2 - 1.85)
+            dashes(pts, h, o_mid, 1, 0, 0.75, BIKEG, ri); dashes(pts, h, o_line, 1, 0, 0.07, WHITE, ri)
+        NBIKE += 1
+except Exception as _e:                                          # (a new step-2 piece never breaks a build)
+    print('bike lanes skipped:', _e, flush=True)
 print('roads with painted bike lanes', NBIKE, flush=True)
 
 # (step 1, Nov 27) crosswalks: only the ones really painted on the street, in their real style. The crossing type comes
