@@ -6,10 +6,11 @@ jobs:
   q:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          set +e
-          sudo apt-get update -q >/dev/null && sudo apt-get install -y -q osmium-tool jq >/dev/null
-          curl -sL https://download.geofabrik.de/north-america/canada/quebec-latest.osm.pbf -o q.pbf
-          osmium extract -b -73.98,45.37,-73.38,45.71 q.pbf -o mtl.pbf
-          for t in barrier=jersey_barrier barrier=guard_rail barrier=wall barrier=concrete_block; do osmium tags-filter mtl.pbf w/$t -o x.pbf --overwrite; osmium export x.pbf -f geojsonseq -o x.json --overwrite; echo "$t ways: $(wc -l < x.json) km: $(tr -d '\036' < x.json | jq -s '[.[]|.geometry.coordinates] | map([range(1;length) as $i | [.[$i-1],.[$i]]] ) | flatten(1) | map(((.[0][0]-.[1][0])*78084)*((.[0][0]-.[1][0])*78084)+((.[0][1]-.[1][1])*111000)*((.[0][1]-.[1][1])*111000)|sqrt)|add/1000|floor')"; done
-          osmium tags-filter mtl.pbf w/highway=motorway,trunk -o h.pbf --overwrite; osmium export h.pbf -f geojsonseq -o h.json --overwrite; echo "motorway+trunk km: $(tr -d '\036' < h.json | jq -s '[.[]|.geometry.coordinates] | map([range(1;length) as $i | [.[$i-1],.[$i]]] ) | flatten(1) | map(((.[0][0]-.[1][0])*78084)*((.[0][0]-.[1][0])*78084)+((.[0][1]-.[1][1])*111000)*((.[0][1]-.[1][1])*111000)|sqrt)|add/1000|floor')"
+      - uses: actions/checkout@v4
+        with: { ref: main }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q -r builder/requirements.txt && sudo apt-get update -q >/dev/null && sudo apt-get install -y -q osmium-tool >/dev/null
+      - run: python builder/osm.py "-73.5690,45.4500,-73.5390,45.4710" out/osm_ways.json && ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: osm, path: out/ }
