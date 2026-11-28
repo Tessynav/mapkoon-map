@@ -197,7 +197,7 @@ for r in seg:
         nosm += 1; ln = o.get('ln') or 0; lf = o.get('lf') or 0; lb = o.get('lb') or 0
         if 2 < (o.get('wd') or 0) < 40: w = o['wd']
     roads.append(dict(g=r['g'], cls=r['class'], sub=sub, w=w, ow=ow, lv=lv, fl=fl, id=r['id'], nm=(r.get('names') or {}).get('primary'),
-                      ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=osm_id(r) is not None, lm=(o or {}).get('lm', 1), bk=(o or {}).get('bk', '')))
+                      ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=osm_id(r) is not None, lm=(o or {}).get('lm', 1), bk=(o or {}).get('bk', ''), tl=(o or {}).get('tl', '')))
 print('roads', len(roads), 'with OpenStreetMap lanes/width', nosm)
 # (Nov 27) real widths: measured across the City of Montréal's curb outlines where it has the street (city.py)
 try:
@@ -846,6 +846,62 @@ for n_, i in enumerate(OW_I):
     if hits >= 2: DIV.add(i)
 print('divided-road halves', len(DIV), 'of', len(OW_I), 'one-way roads', flush=True)
 
+# (Nov 28, step 2: Mazen, "check the map on highways: no dividers") a concrete median barrier (jersey wall) between the two
+# halves of a highway when they run close together (inner edges less than 5 m apart: no grass median), at the middle
+def barrier(P, Y):
+    n = len(P)
+    if n < 2: return
+    d = np.gradient(P, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9); N = np.column_stack([-d[:, 1], d[:, 0]])
+    for k0 in range(0, n - 1, 60):
+        k1 = min(n, k0 + 61); tk = tile_of(*P[k0])
+        if not owned(tk): continue
+        pts_ = []; I = []; m = k1 - k0
+        for k in range(k0, k1):
+            for o, y in ((-0.32, 0.06), (-0.12, 0.85), (0.12, 0.85), (0.32, 0.06)):
+                q = P[k] + N[k] * o; pts_ += [float(q[0]), float(Y[k] + y), float(q[1])]
+        for j in range(m - 1):
+            a, b = 4 * j, 4 * (j + 1)
+            for u in range(3): I += [a + u, a + u + 1, b + u + 1, a + u, b + u + 1, b + u, a + u, b + u + 1, a + u + 1, a + u, b + u, b + u + 1]
+        cols = []
+        for k in range(m): cols += [176, 178, 180] + [214, 214, 210] + [214, 214, 210] + [176, 178, 180]
+        layer(tk, 'deck').add(pts_, cols, I)
+
+
+NBAR = 0
+for i in DIV:
+    rd = roads[i]
+    if rd['cls'] not in ('motorway', 'trunk') or rd['sub'] == 'link': continue
+    ss, pts, _ = prof[i]; run_P = []; run_Y = []
+    def _flush():
+        global NBAR
+        if len(run_P) >= 4:
+            barrier(np.array(run_P), np.array(run_Y)); NBAR += 1
+            if NBAR <= 5: print('audit: median barrier %d m at %.5f,%.5f' % (4 * len(run_P), LAT0 - run_P[0][1] / KY, run_P[0][0] / KX + LON0), flush=True)
+        run_P.clear(); run_Y.clear()
+    for s_ in np.arange(2.0, ss[-1] - 2.0, 4.0):
+        P_ = PLINE[i].interpolate(s_); k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
+        t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); hi = float(np.interp(s_, ss, H[i])); wi = float(np.interp(s_, ss, WJ[i])) if hasattr(WJ[i], '__len__') else float(WJ[i])
+        hit = None
+        for m_ in OW_T.query(P_.buffer(25)):
+            j = OW_I[m_]
+            if j == i or roads[j]['cls'] not in ('motorway', 'trunk'): continue
+            sj = PLINE[j].project(P_); hj = float(np.interp(sj, prof[j][0], H[j]))
+            if abs(hj - hi) > 1.0: continue
+            pj = prof[j][1]; kj = min(len(pj) - 2, int(np.searchsorted(prof[j][0], sj, side='right')) - 1)
+            u_ = pj[kj + 1] - pj[kj]; u_ = u_ / (np.linalg.norm(u_) + 1e-9)
+            if float(np.dot(t_, u_)) > -0.9: continue
+            wj_ = float(np.interp(sj, prof[j][0], WJ[j])) if hasattr(WJ[j], '__len__') else float(WJ[j])
+            Q_ = PLINE[j].interpolate(sj); dd = P_.distance(Q_); gap = dd - wi / 2 - wj_ / 2
+            if -0.5 < gap < 5.0 and (hit is None or dd < hit[0]): hit = (dd, j, Q_, hj, gap)
+        if hit and i < hit[1]:
+            dd, j, Q_, hj, gap = hit
+            # (the middle of the gap between the two inner edges)
+            v = np.array([Q_.x - P_.x, Q_.y - P_.y]) / (dd or 1); c = np.array([P_.x, P_.y]) + v * (wi / 2 + max(gap, 0) / 2)
+            run_P.append(c); run_Y.append((hi + hj) / 2)
+        else: _flush()
+    _flush()
+print('highway median barriers', NBAR, 'highway halves checked', sum(1 for i in DIV if roads[i]['cls'] in ('motorway', 'trunk')), flush=True)
+
 for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
     cls, sub, w = rd['cls'], rd['sub'], rd['w']
     if sub in ('driveway', 'parking_aisle', 'alley') or cls in ('service', 'living_street'): continue
@@ -864,6 +920,42 @@ for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
         # clear yellow dashed centre line (it was 12 cm wide, only on streets of 8 m and more: hard to see), unless the
         # street is mapped with no painted lines (lane_markings=no)
         elif cls in ('residential', 'unclassified') and rd['w'] >= 6 and rd.get('lm', 1): dashes(pts, h, 0, 3, 3, 0.09, YEL, ri)
+
+# (Nov 28, step 2: Mazen, Codriver's picture: arrows painted in the lanes "as if one piece") lane arrows before a
+# junction: from OpenStreetMap's turn:lanes where mapped, else a straight arrow in every lane of a one-way street
+from shapely.affinity import rotate as _rot, translate as _tr
+def _arrow_shape(code):
+    parts = [box(-0.12, 0, 0.12, 2.4)]           # (built pointing +y: the shaft; heads added per direction)
+    def head(x, y, ang):
+        return _rot(Polygon([(-0.42, 0), (0.42, 0), (0, 1.1)]), ang, origin=(0, 0)).buffer(0) if False else _tr(_rot(Polygon([(-0.42, 0), (0.42, 0), (0, 1.1)]), ang, origin=(0, 0)), x, y)
+    if 'T' in code or not code: parts += [box(-0.12, 2.4, 0.12, 3.2), head(0, 3.2, 0)]
+    # (map x/z with z to the south: after turning the shape onto the road, its +x side is the driver's LEFT)
+    if 'L' in code or 'l' in code: parts += [box(-0.12, 2.1, 1.0, 2.35), head(1.0, 2.225, -90)]
+    if 'R' in code or 'r' in code: parts += [box(-1.0, 2.1, 0.12, 2.35), head(-1.0, 2.225, 90)]
+    return unary_union(parts)
+ARROWS = {}
+NARROW = 0
+for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
+    if not rd['ow'] or rd['sub'] in ('driveway', 'parking_aisle', 'alley') or rd['cls'] in ('service', 'living_street'): continue
+    if ss[-1] < 30 or float(np.max(h)) > 0.3: continue
+    tl = rd.get('tl') or ''; codes = tl.split('|') if tl else []
+    if not codes and rd['cls'] in ('motorway', 'trunk'): continue      # (highways: only where the lanes are mapped)
+    n = len(codes) or lanes_dir(rd); w = float(WJ[ri][-1]) if hasattr(WJ[ri], '__len__') else float(WJ[ri])
+    if n < 1 or w / n < 2.4: continue
+    s_ = ss[-1] - 14.0; k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
+    t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); nrm = np.array([-t_[1], t_[0]])
+    c0 = np.array([np.interp(s_, ss, pts[:, 0]), np.interp(s_, ss, pts[:, 1])])
+    if JZ is not None and JZ.contains(Point(*c0)): continue
+    ang = math.degrees(math.atan2(t_[1], t_[0])) - 90      # (shape's +y onto the driving direction)
+    shapes = []
+    for k in range(n):
+        code = codes[k] if codes else 'T'
+        if code not in ARROWS: ARROWS[code] = _arrow_shape(code)
+        sh = _rot(ARROWS[code], ang, origin=(0, 0))
+        o = -w / 2 + w / n * (k + 0.5); cx_, cz_ = c0 + nrm * o
+        shapes.append(_tr(sh, cx_, cz_))
+    flat_poly(unary_union(shapes), 0.1, WHITE, 'paint'); NARROW += n
+print('lane arrows', NARROW, flush=True)
 
 # (Nov 28, step 2) painted bike lanes (OpenStreetMap cycleway=lane / cycleway:right|left|both): a green strip along the
 # curb with a white line on the traffic side, like Montréal's painted lanes
