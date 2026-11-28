@@ -22,17 +22,24 @@ def _feats(path):
 
 
 def prep(src, out):
-    res = {'c': [], 'i': [], 'credit': 'Contient des données de la Ville de Montréal, CC BY 4.0'}
-    for key, pat in (('c', 'chaussee'), ('i', 'ilot')):
+    res = {'c': [], 'i': [], 't': [], 'credit': 'Contient des données de la Ville de Montréal, CC BY 4.0'}
+    for key, pat in (('c', 'chaussee'), ('i', 'ilot'), ('t', 'trottoir')):
         files = [f for f in glob.glob(os.path.join(src, '*')) if pat in os.path.basename(f).lower() and f.lower().endswith('.zip.gz')]
         for f in files:
             for ft in _feats(f):
                 g = ft.get('geometry')
                 if not g: continue
                 polys = [g['coordinates']] if g['type'] == 'Polygon' else g['coordinates'] if g['type'] == 'MultiPolygon' else []
-                cat = (ft.get('properties') or {}).get('CATEGORIECHAUSSEE_REF') or (ft.get('properties') or {}).get('TYPEILOT_REF') or ''
+                pr = ft.get('properties') or {}; cat = pr.get('CATEGORIECHAUSSEE_REF') or pr.get('TYPEILOT_REF') or pr.get('TYPETROTTOIR_REF') or pr.get('CATEGORIETROTTOIR_REF') or ''
                 for p in polys:
                     rings = [[[round((x - LON0) * KX, 1), round(-(y - LAT0) * KY, 1)] for x, y, *_ in r] for r in p]
+                    if key == 't':   # (sidewalks: 226 MB of round corners; 15 cm simplification keeps the shape, ~5x smaller)
+                        from shapely.geometry import Polygon as _P
+                        try:
+                            q = _P(rings[0], rings[1:]).simplify(0.15)
+                            if q.is_empty or q.geom_type != 'Polygon': continue
+                            rings = [[[round(a, 1), round(b, 1)] for a, b in q.exterior.coords]] + [[[round(a, 1), round(b, 1)] for a, b in r.coords] for r in q.interiors]
+                        except Exception: continue
                     res[key].append([cat[:24], rings])
         print(key, len(res[key]), 'polygons from', len(files), 'file(s)')
     with gzip.open(out, 'wt') as fo: json.dump(res, fo, separators=(',', ':'))
@@ -63,6 +70,26 @@ def load(path, box=None):
     isl = polys('i')
     if isl: U = U.difference(unary_union(isl))           # medians and roundabout islands are not roadway
     return U
+
+
+def walks(path, box):
+    """(Nov 28, step 2) the city's sidewalks ('trottoir') and islands ('ilot': medians, roundabout centres) as two shapely
+    unions inside box, for the raised sidewalks with curbs; (None, None) when the city has nothing there"""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    if not path or not os.path.exists(path): return None, None
+    d = json.load(gzip.open(path, 'rt')); out = []
+    for key in ('t', 'i'):
+        ps = []
+        for cat, rings in d.get(key, []):
+            if len(rings[0]) < 4: continue
+            xs = [p[0] for p in rings[0]]; zs = [p[1] for p in rings[0]]
+            if max(xs) < box[0] or min(xs) > box[2] or max(zs) < box[1] or min(zs) > box[3]: continue
+            p = Polygon(rings[0], rings[1:])
+            if not p.is_valid: p = p.buffer(0)
+            if not p.is_empty: ps.append(p)
+        out.append(unary_union(ps) if ps else None)
+    return out[0], out[1]
 
 
 def widths(roads, U, step=5.0, keep_end=6.0, log=print):

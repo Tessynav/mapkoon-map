@@ -517,6 +517,46 @@ print('piers', npier, 'moved off a road', nmoved, 'left out (road below)', nskip
 # sidewalks from the data (footway=sidewalk), and a narrow curb strip around every city road
 sw = [r['g'] for r in seg if r['class'] == 'footway' and r.get('subclass') == 'sidewalk' and r['g'].geom_type == 'LineString']
 sw_u = unary_union([g.buffer(1.1, cap_style='flat') for g in sw]).difference(road_u)
+# (Nov 28, step 2: Mazen, Codriver's picture: "the sidewalks and curbs are missing") the City of Montréal's real sidewalks
+# and islands (medians, roundabout centres), raised 15 cm with a light curb face. Elsewhere: OpenStreetMap's sidewalks.
+CWALK = CISL = None
+try:
+    import city as _city
+    _bx = AREA.bounds if A.tiles else (roads and unary_union([rd['g'] for rd in roads]).bounds)
+    CWALK, CISL = _city.walks(os.path.join(D, 'city.json.gz'), _bx)
+except Exception as _e:
+    print('city sidewalks skipped:', _e, flush=True)
+CURB_Y0, CURB_Y1 = 0.06, 0.18
+
+
+def curb_faces(poly, col, lname):
+    """the curb: a short vertical face along every edge of a raised polygon (both sides, so it shows from any angle)"""
+    for P in (poly.geoms if hasattr(poly, 'geoms') else [poly]):
+        if P.geom_type != 'Polygon': continue
+        for ring in [P.exterior] + list(P.interiors):
+            c = list(ring.coords)
+            for (x0, z0), (x1, z1) in zip(c[:-1], c[1:]):
+                if math.hypot(x1 - x0, z1 - z0) < 0.05: continue
+                tk = tile_of((x0 + x1) / 2, (z0 + z1) / 2)
+                if not owned(tk): continue
+                layer(tk, lname).add([x0, CURB_Y0, z0, x0, CURB_Y1, z0, x1, CURB_Y1, z1, x1, CURB_Y0, z1], col * 4, [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2])
+
+
+NWALK = [0, 0]
+_lft = unary_union(lifted_parts) if lifted_parts else Polygon()
+if CWALK is not None and not CWALK.is_empty:
+    cw = CWALK.difference(road_u)
+    if not _lft.is_empty: cw = cw.difference(_lft.buffer(1))
+    cw = cw.buffer(0)
+    flat_poly(cw, CURB_Y1, [198, 198, 192], 'walk'); curb_faces(cw.simplify(0.1), [232, 232, 228], 'walk')
+    NWALK[0] = round(cw.area)
+    sw_u = sw_u.difference(CWALK.buffer(3))          # (OSM's sidewalk lines only where the city has none)
+if CISL is not None and not CISL.is_empty:
+    ci = CISL if _lft.is_empty else CISL.difference(_lft.buffer(1))
+    ci = ci.buffer(0)
+    flat_poly(ci, CURB_Y1, [104, 138, 86], 'walk'); curb_faces(ci.simplify(0.1), [232, 232, 228], 'walk')
+    NWALK[1] = round(ci.area)
+print('city sidewalks m2', NWALK[0], 'islands m2', NWALK[1], flush=True)
 flat_poly(sw_u, 0.12, [168, 168, 162], 'walk')
 
 # (step 2) bike paths and footpaths: light strips on the ground, and on their own deck where they cross on a bridge
