@@ -861,13 +861,13 @@ def barrier(P, Y):
         if not owned(tk): continue
         pts_ = []; I = []; m = k1 - k0
         for k in range(k0, k1):
-            for o, y in ((-0.32, 0.06), (-0.12, 0.85), (0.12, 0.85), (0.32, 0.06)):
+            for o, y in ((-0.35, 0.06), (-0.14, 1.05), (0.14, 1.05), (0.35, 0.06)):
                 q = P[k] + N[k] * o; pts_ += [float(q[0]), float(Y[k] + y), float(q[1])]
         for j in range(m - 1):
             a, b = 4 * j, 4 * (j + 1)
             for u in range(3): I += [a + u, a + u + 1, b + u + 1, a + u, b + u + 1, b + u, a + u, b + u + 1, a + u + 1, a + u, b + u, b + u + 1]
         cols = []
-        for k in range(m): cols += [176, 178, 180] + [214, 214, 210] + [214, 214, 210] + [176, 178, 180]
+        for k in range(m): cols += [150, 152, 156] + [238, 238, 234] + [238, 238, 234] + [150, 152, 156]
         layer(tk, 'deck').add(pts_, cols, I)
 
 
@@ -940,7 +940,8 @@ def _arrow_shape(code):
     # (map x/z with z to the south: after turning the shape onto the road, its +x side is the driver's LEFT)
     if 'L' in code or 'l' in code: parts += [box(-0.12, 2.1, 1.0, 2.35), head(1.0, 2.225, -90)]
     if 'R' in code or 'r' in code: parts += [box(-1.0, 2.1, 0.12, 2.35), head(-1.0, 2.225, 90)]
-    return unary_union(parts)
+    from shapely.affinity import scale as _sc
+    return _sc(unary_union(parts), 1.9, 1.7, origin=(0, 0))   # (bold, like real paint: ~5.5 m long)
 NARROW = 0
 try:
     ARROWS = {}
@@ -952,7 +953,7 @@ try:
         if not codes and rd['cls'] in ('motorway', 'trunk'): continue      # (highways: only where the lanes are mapped)
         n = len(codes) or lanes_dir(rd); w = float(WJ[ri][-1]) if hasattr(WJ[ri], '__len__') else float(WJ[ri])
         if n < 1 or w / n < 2.4: continue
-        s_ = ss[-1] - 14.0; k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
+        s_ = ss[-1] - 16.0; k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
         t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); nrm = np.array([-t_[1], t_[0]])
         c0 = np.array([np.interp(s_, ss, pts[:, 0]), np.interp(s_, ss, pts[:, 1])])
         if JZ is not None and JZ.contains(Point(*c0)): continue
@@ -974,7 +975,7 @@ print('lane arrows', NARROW, flush=True)
 NBIKE = 0
 try:
     NBIKE = 0
-    BIKEG = [72, 150, 92]
+    BIKEG = [46, 128, 70]
     for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
         bk = rd.get('bk')
         if not bk or len(pts) < 2: continue
