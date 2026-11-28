@@ -10,8 +10,9 @@ CH = 8        # tiles per chunk side (4 km)
 PAD = 300.0   # metres of data read around each chunk, so shapes that cross the edge are whole
 UA = 'Mozilla/5.0 (X11; Linux x86_64) MapKoon map builder'
 REGIONS = {
-    # Montréal island, Laval's south edge and the South Shore (Longueuil, Brossard, Saint-Lambert, La Prairie, Boucherville)
-    'montreal': [-73.98, 45.37, -73.38, 45.71],
+    # (Nov 28, Mazen drove past the edge on the 30) greater Montréal: Vaudreuil-Dorion to Chambly/Saint-Jean, Beauharnois
+    # and Châteauguay to Terrebonne, Repentigny and Blainville (238 chunks; GitHub allows 256 in one matrix)
+    'montreal': [-74.10, 45.28, -73.25, 45.78],
     # the small test area used for the preview (Verdun, Nuns' Island, Pointe-Saint-Charles)
     'test': [-73.59, 45.44, -73.49, 45.48],
 }

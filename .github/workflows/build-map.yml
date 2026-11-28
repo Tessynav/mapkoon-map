@@ -82,7 +82,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: true
+      fail-fast: false   # (238 chunks: one network hiccup must not cancel the others; the publish guard checks every part)
       max-parallel: 20
       matrix:
         chunk: ${{ fromJSON(needs.plan.outputs.chunks) }}
