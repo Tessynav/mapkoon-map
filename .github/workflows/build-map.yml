@@ -54,6 +54,9 @@ jobs:
         run: |
           git fetch --depth 1 origin citybld && git worktree add citybld-data FETCH_HEAD
           cp citybld-data/citybld.json.gz plan/
+      - name: Public trees from the City of Montréal (step 2)
+        continue-on-error: true
+        run: python builder/trees.py plan/citytrees.json.gz
       - uses: actions/upload-artifact@v4
         with: { name: plan, path: plan/, retention-days: 2 }
 
@@ -103,6 +106,7 @@ jobs:
           cp plan/osm_bld.json data/ 2>/dev/null || echo 'no OpenStreetMap building heights file'
           cp plan/city.json.gz data/ 2>/dev/null || echo 'no city widths file: estimated widths'
           cp plan/citybld.json.gz data/ 2>/dev/null || echo 'no city floors file'
+          cp plan/citytrees.json.gz data/ 2>/dev/null || echo 'no city trees file'
           python builder/build.py data out --tiles="$T" --heights h
       - uses: actions/upload-artifact@v4
         with: { name: 'tiles-${{ matrix.chunk }}', path: out/, retention-days: 2 }

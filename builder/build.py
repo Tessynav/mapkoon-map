@@ -1465,7 +1465,28 @@ for r in landf:
         for _ in range(int(min(500, g.area / 45))):
             x, z = random.uniform(x0, x1), random.uniform(z0, z1)
             if g.contains(Point(x, z)): put_tree(x, z, 'pine' if random.random() < 0.35 else 'tree'); n += 1
-print('trees', ntree)
+# (Nov 28, step 2) the city's public tree inventory: every street tree it looks after, sized by its trunk; OSM trees
+# already there are kept (a city tree within 3 m of one is the same tree)
+NCT = 0
+try:
+    _tf = os.path.join(D, 'citytrees.json.gz')
+    if os.path.exists(_tf):
+        _bx = AREA.bounds if A.tiles else None
+        _have = {}
+        for _v in props.values():
+            for p_ in _v:
+                if p_[0] in ('tree', 'pine'): _have.setdefault((int(p_[1] // 3), int(p_[2] // 3)), []).append(p_)
+        for x, z, dh in json.load(gzip.open(_tf, 'rt'))['t']:
+            if _bx and not (_bx[0] <= x <= _bx[2] and _bx[1] <= z <= _bx[3]): continue
+            if not owned(tile_of(x, z)): continue
+            g3 = (int(x // 3), int(z // 3))
+            if any(math.hypot(q[1] - x, q[2] - z) < 3 for a in (-1, 0, 1) for b in (-1, 0, 1) for q in _have.get((g3[0] + a, g3[1] + b), [])): continue
+            if road_u.contains(Point(x, z)): continue
+            # (size seed: small young trees stay small; the viewer scales crowns from this number)
+            props.setdefault(tile_of(x, z), []).append(['tree', round(x, 1), round(z, 1), max(0, min(99, int(dh * 1.2)))]); NCT += 1
+except Exception as _e:
+    print('city trees skipped:', _e, flush=True)
+print('trees', ntree, 'city trees added', NCT)
 
 # ---------------------------------------------------------------- write
 # Compact tile ('MK3Q', gzip): positions as int16 in 2 cm steps around the tile centre, colours u8, extra f32 only when used,
