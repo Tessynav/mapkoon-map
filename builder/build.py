@@ -1177,66 +1177,71 @@ for r in inf:
 # (Nov 28) traffic lights: OpenStreetMap marks a signal per direction on the road's centre, so they used to bunch at one kerb.
 # Now: the signals of one junction are grouped, and each road coming INTO the junction gets one pole at its right-hand
 # corner, with an arm over the road and the heads facing the drivers. ['light', x, z, tx, tz, arm] (t = driving direction).
-_rg = [rd['g'] for rd in roads]; _rt = STRtree(_rg) if _rg else None
-_par = list(range(len(SIGS)))
-def _f(i):
-    while _par[i] != i: _par[i] = _par[_par[i]]; i = _par[i]
-    return i
-_gr = {}
-for i, (x, z) in enumerate(SIGS): _gr.setdefault((int(x // 22), int(z // 22)), []).append(i)
-for i, (x, z) in enumerate(SIGS):
-    a, b = int(x // 22), int(z // 22)
-    for da in (-1, 0, 1):
-        for db in (-1, 0, 1):
-            for j in _gr.get((a + da, b + db), []):
-                if j > i and math.hypot(SIGS[j][0] - x, SIGS[j][1] - z) < 22: _par[_f(j)] = _f(i)
-_cl = {}
-for i in range(len(SIGS)): _cl.setdefault(_f(i), []).append(SIGS[i])
-def _lifted(x, z): return lifted_u.contains(Point(x, z))
-for pts_ in _cl.values():
-    cx = sum(p_[0] for p_ in pts_) / len(pts_); cz = sum(p_[1] for p_ in pts_) / len(pts_)
-    near = [k_ for k_ in (_rt.query(Point(cx, cz).buffer(40)) if _rt is not None else []) if _rg[k_].distance(Point(cx, cz)) < 30]
-    near = [k_ for k_ in near if not _lifted(*nearest_points(_rg[k_], Point(cx, cz))[0].coords[0])]
-    # junction centre: where two of these roads meet, closest to the signals
-    best = None
-    for ii in range(len(near)):
-        for jj in range(ii + 1, len(near)):
-            X = _rg[near[ii]].intersection(_rg[near[jj]])
+try:
+    _rg = [rd['g'] for rd in roads]; _rt = STRtree(_rg) if _rg else None
+    _par = list(range(len(SIGS)))
+    def _f(i):
+        while _par[i] != i: _par[i] = _par[_par[i]]; i = _par[i]
+        return i
+    _gr = {}
+    for i, (x, z) in enumerate(SIGS): _gr.setdefault((int(x // 22), int(z // 22)), []).append(i)
+    for i, (x, z) in enumerate(SIGS):
+        a, b = int(x // 22), int(z // 22)
+        for da in (-1, 0, 1):
+            for db in (-1, 0, 1):
+                for j in _gr.get((a + da, b + db), []):
+                    if j > i and math.hypot(SIGS[j][0] - x, SIGS[j][1] - z) < 22: _par[_f(j)] = _f(i)
+    _cl = {}
+    for i in range(len(SIGS)): _cl.setdefault(_f(i), []).append(SIGS[i])
+    def _lifted(x, z): return lifted_u.contains(Point(x, z))
+    for pts_ in _cl.values():
+        cx = sum(p_[0] for p_ in pts_) / len(pts_); cz = sum(p_[1] for p_ in pts_) / len(pts_)
+        near = [k_ for k_ in (_rt.query(Point(cx, cz).buffer(40)) if _rt is not None else []) if _rg[k_].distance(Point(cx, cz)) < 30]
+        near = [k_ for k_ in near if not _lifted(*nearest_points(_rg[k_], Point(cx, cz))[0].coords[0])]
+        # junction centre: where two of these roads meet, closest to the signals
+        best = None
+        for ii in range(len(near)):
+            for jj in range(ii + 1, len(near)):
+                X = _rg[near[ii]].intersection(_rg[near[jj]])
+                for q in getattr(X, 'geoms', [X]):
+                    if q.is_empty or q.geom_type != 'Point': continue
+                    d = math.hypot(q.x - cx, q.y - cz)
+                    if d < 25 and (best is None or d < best[0]): best = (d, q.x, q.y)
+        if best: cx, cz = best[1], best[2]
+        C = Point(cx, cz)
+        legs = [k_ for k_ in near if _rg[k_].distance(C) < max(roads[k_]['w'] / 2 + 3, 6)]
+        R0 = min(18.0, max(7.0, max([roads[k_]['w'] / 2 for k_ in legs] or [4]) + 3.0))
+        placed = []
+        for k_ in legs:
+            rd = roads[k_]; g = rd['g']
+            X = g.intersection(C.buffer(R0, 16).exterior)
             for q in getattr(X, 'geoms', [X]):
                 if q.is_empty or q.geom_type != 'Point': continue
-                d = math.hypot(q.x - cx, q.y - cz)
-                if d < 25 and (best is None or d < best[0]): best = (d, q.x, q.y)
-    if best: cx, cz = best[1], best[2]
-    C = Point(cx, cz)
-    legs = [k_ for k_ in near if _rg[k_].distance(C) < max(roads[k_]['w'] / 2 + 3, 6)]
-    R0 = min(18.0, max(7.0, max([roads[k_]['w'] / 2 for k_ in legs] or [4]) + 3.0))
-    placed = []
-    for k_ in legs:
-        rd = roads[k_]; g = rd['g']
-        X = g.intersection(C.buffer(R0, 16).exterior)
-        for q in getattr(X, 'geoms', [X]):
-            if q.is_empty or q.geom_type != 'Point': continue
-            s_ = g.project(q); A_ = g.interpolate(max(0, s_ - 2)); B_ = g.interpolate(min(g.length, s_ + 2))
-            tx, tz = B_.x - A_.x, B_.y - A_.y; L = math.hypot(tx, tz)
-            if L < 0.5: continue
-            tx, tz = tx / L, tz / L
-            inward = tx * (cx - q.x) + tz * (cz - q.y) > 0
-            if rd['ow'] and not inward: continue               # (one-way leaving the junction: no light for it)
-            if not inward: tx, tz = -tx, -tz
-            nx, nz = -tz, tx                                   # (right-hand side of the driver)
-            off = rd['w'] / 2 + 1.0
-            x, z = q.x + nx * off, q.y + nz * off
-            if road_u.contains(Point(x, z)):                   # (another road there: step out to its kerb)
-                b_ = nearest_points(road_u.boundary, Point(x, z))[0]
-                if math.hypot(b_.x - x, b_.y - z) < 6: x, z = b_.x + nx * 0.8, b_.y + nz * 0.8
-            if any(math.hypot(x - p_[0], z - p_[1]) < 6 for p_ in placed): NLEG[2] += 1; continue
-            arm = min(9.0, max(3.0, rd['w'] * (0.7 if rd['ow'] else 0.45)))
-            placed.append((x, z))
-            props.setdefault(tile_of(x, z), []).append(['light', round(x, 1), round(z, 1), round(tx, 2), round(tz, 2), round(arm, 1)])
-    if placed: NLEG[0] += len(placed)
-    else:                                                      # (no road found: one plain pole at the kerb)
-        q = nearest_points(road_u.boundary, C)[0] if road_u.contains(C) else C
-        props.setdefault(tile_of(q.x, q.y), []).append(['light', round(q.x, 1), round(q.y, 1)]); NLEG[1] += 1
+                s_ = g.project(q); A_ = g.interpolate(max(0, s_ - 2)); B_ = g.interpolate(min(g.length, s_ + 2))
+                tx, tz = B_.x - A_.x, B_.y - A_.y; L = math.hypot(tx, tz)
+                if L < 0.5: continue
+                tx, tz = tx / L, tz / L
+                inward = tx * (cx - q.x) + tz * (cz - q.y) > 0
+                if rd['ow'] and not inward: continue               # (one-way leaving the junction: no light for it)
+                if not inward: tx, tz = -tx, -tz
+                nx, nz = -tz, tx                                   # (right-hand side of the driver)
+                off = rd['w'] / 2 + 1.0
+                x, z = q.x + nx * off, q.y + nz * off
+                if road_u.contains(Point(x, z)):                   # (another road there: step out to its kerb)
+                    b_ = nearest_points(road_u.boundary, Point(x, z))[0]
+                    if math.hypot(b_.x - x, b_.y - z) < 6: x, z = b_.x + nx * 0.8, b_.y + nz * 0.8
+                if any(math.hypot(x - p_[0], z - p_[1]) < 6 for p_ in placed): NLEG[2] += 1; continue
+                arm = min(9.0, max(3.0, rd['w'] * (0.7 if rd['ow'] else 0.45)))
+                placed.append((x, z))
+                props.setdefault(tile_of(x, z), []).append(['light', round(x, 1), round(z, 1), round(tx, 2), round(tz, 2), round(arm, 1)])
+        if placed: NLEG[0] += len(placed)
+        else:                                                      # (no road found: one plain pole at the kerb)
+            q = nearest_points(road_u.boundary, C)[0] if road_u.contains(C) else C
+            props.setdefault(tile_of(q.x, q.y), []).append(['light', round(q.x, 1), round(q.y, 1)]); NLEG[1] += 1
+except Exception as _e:                                         # (never let the lights break a build: old placement)
+    print('traffic lights fallback:', _e, flush=True)
+    for _x, _z in SIGS:
+        props.setdefault(tile_of(_x, _z), []).append(['light', round(_x, 1), round(_z, 1)])
 print('traffic signals', len(SIGS), 'junctions', len(_cl), 'poles', NLEG[0], 'plain', NLEG[1], 'merged', NLEG[2], flush=True)
 _ltb = [p_ for v in props.values() for p_ in v if p_[0] == 'light']
 _lg = {}
