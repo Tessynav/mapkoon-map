@@ -9,9 +9,7 @@ jobs:
       - run: |
           set +e
           sudo apt-get update -q >/dev/null && sudo apt-get install -y -q osmium-tool jq >/dev/null
-          curl -sL https://download.geofabrik.de/north-america/canada/quebec-latest.osm.pbf -o q.pbf; ls -la q.pbf
-          osmium extract -b -73.5430,45.4690,-73.5330,45.4760 -s complete_ways q.pbf -o a.pbf
-          osmium tags-filter a.pbf w/building w/building:part r/building -o b.pbf
-          osmium export b.pbf -f geojsonseq -o b.geojsonseq --add-unique-id=type_id
-          echo "features $(wc -l < b.geojsonseq)"
-          tr -d '\036' < b.geojsonseq | jq -c 'select(.properties.height or .properties["building:levels"]) | {id:.id,b:(.properties.building//"part"),h:.properties.height,lv:.properties["building:levels"],minlv:.properties["building:min_level"],name:.properties.name}' | head -80
+          curl -sL https://download.geofabrik.de/north-america/canada/quebec-latest.osm.pbf -o q.pbf
+          osmium extract -b -73.98,45.37,-73.38,45.71 q.pbf -o mtl.pbf
+          for t in barrier=jersey_barrier barrier=guard_rail barrier=wall barrier=concrete_block; do osmium tags-filter mtl.pbf w/$t -o x.pbf --overwrite; osmium export x.pbf -f geojsonseq -o x.json --overwrite; echo "$t ways: $(wc -l < x.json) km: $(tr -d '\036' < x.json | jq -s '[.[]|.geometry.coordinates] | map([range(1;length) as $i | [.[$i-1],.[$i]]] ) | flatten(1) | map(((.[0][0]-.[1][0])*78084)*((.[0][0]-.[1][0])*78084)+((.[0][1]-.[1][1])*111000)*((.[0][1]-.[1][1])*111000)|sqrt)|add/1000|floor')"; done
+          osmium tags-filter mtl.pbf w/highway=motorway,trunk -o h.pbf --overwrite; osmium export h.pbf -f geojsonseq -o h.json --overwrite; echo "motorway+trunk km: $(tr -d '\036' < h.json | jq -s '[.[]|.geometry.coordinates] | map([range(1;length) as $i | [.[$i-1],.[$i]]] ) | flatten(1) | map(((.[0][0]-.[1][0])*78084)*((.[0][0]-.[1][0])*78084)+((.[0][1]-.[1][1])*111000)*((.[0][1]-.[1][1])*111000)|sqrt)|add/1000|floor')"
