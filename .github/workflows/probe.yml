@@ -10,7 +10,6 @@ jobs:
         with: { ref: main }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - run: pip install -q -r builder/requirements.txt && sudo apt-get update -q >/dev/null && sudo apt-get install -y -q osmium-tool >/dev/null
-      - run: python builder/osm.py "-73.5690,45.4500,-73.5390,45.4710" out/osm_ways.json && ls -la out
+      - run: mkdir -p out && python builder/trees.py out/citytrees.json.gz && ls -la out
       - uses: actions/upload-artifact@v4
-        with: { name: osm, path: out/ }
+        with: { name: trees, path: out/ }
