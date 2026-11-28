@@ -1217,6 +1217,24 @@ for r in inf:
 # (Nov 28) traffic lights: OpenStreetMap marks a signal per direction on the road's centre, so they used to bunch at one kerb.
 # Now: the signals of one junction are grouped, and each road coming INTO the junction gets one pole at its right-hand
 # corner, with an arm over the road and the heads facing the drivers. ['light', x, z, tx, tz, arm] (t = driving direction).
+NSTOPL = [0]
+
+
+def stop_line(k_, x, z, tx, tz):
+    """a 50 cm white stop line across the lanes coming in (the right half of a two-way road, all of a one-way road),
+    only on the ground (not on bridges), only on real streets"""
+    rd = roads[k_]
+    if rd['sub'] in ('driveway', 'parking_aisle', 'alley') or rd['cls'] in ('service', 'motorway'): return
+    ss_, pts_, _ = prof[k_]; i = int(np.argmin(np.hypot(pts_[:, 0] - x, pts_[:, 1] - z)))
+    hv = float(H[k_][i])
+    if hv > 0.3: return
+    nx, nz = -tz, tx; w = rd['w']
+    o0, o1 = (-w / 2 + 0.3, w / 2 - 0.3) if rd['ow'] else (0.25, w / 2 - 0.3)
+    if o1 - o0 < 1.5: return
+    P = np.array([[x + nx * o0, z + nz * o0], [x + nx * o1, z + nz * o1]])
+    offset_strip(P, np.array([hv, hv]), 0.25, 0.095, WHITE, 'paint'); NSTOPL[0] += 1
+
+
 try:
     _rg = [rd['g'] for rd in roads]; _rt = STRtree(_rg) if _rg else None
     _par = list(range(len(SIGS)))
@@ -1271,6 +1289,8 @@ try:
                     b_ = nearest_points(road_u.boundary, Point(x, z))[0]
                     if math.hypot(b_.x - x, b_.y - z) < 6: x, z = b_.x + nx * 0.8, b_.y + nz * 0.8
                 if any(math.hypot(x - p_[0], z - p_[1]) < 6 for p_ in placed): NLEG[2] += 1; continue
+                # (step 2) the white stop line across the lanes coming in, where the pole stands
+                stop_line(k_, q.x, q.y, tx, tz)
                 arm = min(9.0, max(3.0, rd['w'] * (0.7 if rd['ow'] else 0.45)))
                 placed.append((x, z))
                 props.setdefault(tile_of(x, z), []).append(['light', round(x, 1), round(z, 1), round(tx, 2), round(tz, 2), round(arm, 1)])
@@ -1282,6 +1302,28 @@ except Exception as _e:                                         # (never let the
     print('traffic lights fallback:', _e, flush=True)
     for _x, _z in SIGS:
         props.setdefault(tile_of(_x, _z), []).append(['light', round(_x, 1), round(_z, 1)])
+# (step 2) stop lines at stop signs: the sign's road, toward its nearer end (the junction), across the incoming half
+try:
+    for r in inf:
+        if r['class'] != 'stop' or r['g'].geom_type != 'Point': continue
+        P0 = r['g']; best = None
+        for k_ in (_rt.query(P0.buffer(14)) if _rt is not None else []):
+            d = _rg[k_].distance(P0)
+            if d < 12 and (best is None or d < best[0]): best = (d, k_)
+        if not best: continue
+        k_ = best[1]; g = _rg[k_]; s_ = g.project(P0); L = g.length
+        if L < 6: continue
+        to_end = s_ > L / 2
+        s_ = min(max(s_, 3.0), L - 3.0) if L > 8 else s_
+        A_ = g.interpolate(max(0, s_ - 1.5)); B_ = g.interpolate(min(L, s_ + 1.5)); q = g.interpolate(s_)
+        tx, tz = B_.x - A_.x, B_.y - A_.y; LL = math.hypot(tx, tz) or 1; tx, tz = tx / LL, tz / LL
+        if not to_end:
+            if roads[k_]['ow']: continue                     # (a one-way road leaving the junction: not its sign)
+            tx, tz = -tx, -tz
+        stop_line(k_, q.x, q.y, tx, tz)
+except Exception as _e:
+    print('stop lines skipped:', _e, flush=True)
+print('stop lines', NSTOPL[0], flush=True)
 print('traffic signals', len(SIGS), 'junctions', len(_cl), 'poles', NLEG[0], 'plain', NLEG[1], 'merged', NLEG[2], flush=True)
 _ltb = [p_ for v in props.values() for p_ in v if p_[0] == 'light']
 _lg = {}
