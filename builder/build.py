@@ -985,6 +985,7 @@ try:
             o_mid = sg * (w / 2 - 1.05); o_line = sg * (w / 2 - 1.85)
             dashes(pts, h, o_mid, 1, 0, 0.75, BIKEG, ri); dashes(pts, h, o_line, 1, 0, 0.07, WHITE, ri)
         NBIKE += 1
+        if NBIKE <= 3: print('audit: bike lane %s on %s at %.5f,%.5f heading %.0f' % (bk, rd.get('nm'), LAT0 - pts[len(pts)//2][1] / KY, pts[len(pts)//2][0] / KX + LON0, math.degrees(math.atan2(pts[-1][0]-pts[0][0], -(pts[-1][1]-pts[0][1]))) % 360), flush=True)
 except Exception as _e:                                          # (a new step-2 piece never breaks a build)
     print('bike lanes skipped:', _e, flush=True)
 print('roads with painted bike lanes', NBIKE, flush=True)
