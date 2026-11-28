@@ -69,6 +69,17 @@ class Bld(osmium.SimpleHandler):
             pass
 
 
+def bike_sides(t, ow):
+    LANE = ('lane', 'opposite_lane', 'track', 'opposite_track')
+    r = t.get('cycleway:right') in LANE; l = t.get('cycleway:left') in LANE
+    b = t.get('cycleway:both') in LANE
+    c = t.get('cycleway')
+    if c in ('lane', 'track'): (b := True) if not ow else (r := True)
+    if c in ('opposite_lane', 'opposite_track'): l = True
+    if b or (r and l): return 'B'
+    return 'R' if r else 'L' if l else ''
+
+
 class H(osmium.SimpleHandler):
     def __init__(self):
         super().__init__(); self.out = {}
@@ -95,7 +106,10 @@ class H(osmium.SimpleHandler):
         if lf: rec['lf'] = lf
         if lb: rec['lb'] = lb
         if tl: rec['tl'] = tl
-        if t.get('lane_markings') == 'no': rec['lm'] = 0     # (step 1: a street mapped with no painted lines: no centre line)
+        if t.get('lane_markings') == 'no': rec['lm'] = 0
+        # (Nov 28, step 2) painted bike lanes on the road: 'R' right side, 'L' left side (of the way's direction), 'B' both
+        bk = bike_sides(t, ow)
+        if bk: rec['bk'] = bk     # (step 1: a street mapped with no painted lines: no centre line)
         self.out[w.id] = rec
 
 

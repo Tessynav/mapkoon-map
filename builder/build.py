@@ -197,7 +197,7 @@ for r in seg:
         nosm += 1; ln = o.get('ln') or 0; lf = o.get('lf') or 0; lb = o.get('lb') or 0
         if 2 < (o.get('wd') or 0) < 40: w = o['wd']
     roads.append(dict(g=r['g'], cls=r['class'], sub=sub, w=w, ow=ow, lv=lv, fl=fl, id=r['id'], nm=(r.get('names') or {}).get('primary'),
-                      ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=osm_id(r) is not None, lm=(o or {}).get('lm', 1)))
+                      ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=osm_id(r) is not None, lm=(o or {}).get('lm', 1), bk=(o or {}).get('bk', '')))
 print('roads', len(roads), 'with OpenStreetMap lanes/width', nosm)
 # (Nov 27) real widths: measured across the City of Montréal's curb outlines where it has the street (city.py)
 try:
@@ -864,6 +864,22 @@ for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
         # clear yellow dashed centre line (it was 12 cm wide, only on streets of 8 m and more: hard to see), unless the
         # street is mapped with no painted lines (lane_markings=no)
         elif cls in ('residential', 'unclassified') and rd['w'] >= 6 and rd.get('lm', 1): dashes(pts, h, 0, 3, 3, 0.09, YEL, ri)
+
+# (Nov 28, step 2) painted bike lanes (OpenStreetMap cycleway=lane / cycleway:right|left|both): a green strip along the
+# curb with a white line on the traffic side, like Montréal's painted lanes
+NBIKE = 0
+BIKEG = [72, 150, 92]
+for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
+    bk = rd.get('bk')
+    if not bk or len(pts) < 2: continue
+    w = WJ[ri] if hasattr(WJ[ri], '__len__') else np.full(len(pts), float(WJ[ri]))
+    if float(np.min(w)) < 6: continue                       # (too narrow to paint a lane in)
+    for sg in ((1, -1) if bk == 'B' else (1,) if bk == 'R' else (-1,)):
+        # (right of the way's direction is +: the same side convention as the lane lines)
+        o_mid = sg * (w / 2 - 1.05); o_line = sg * (w / 2 - 1.85)
+        dashes(pts, h, o_mid, 1, 0, 0.75, BIKEG, ri); dashes(pts, h, o_line, 1, 0, 0.07, WHITE, ri)
+    NBIKE += 1
+print('roads with painted bike lanes', NBIKE, flush=True)
 
 # (step 1, Nov 27) crosswalks: only the ones really painted on the street, in their real style. The crossing type comes
 # from OpenStreetMap: the crossing point on the road (in Overture's infrastructure, with its original tags) first, else the
