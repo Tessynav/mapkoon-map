@@ -1155,20 +1155,95 @@ print('shadow tiles', nsh, flush=True)
 # ---------------------------------------------------------------- street furniture: points (lamps, lights, stops)
 lifted_u = unary_union(lifted_parts) if lifted_parts else Polygon()
 props = {}
+from shapely.ops import nearest_points
+from shapely.strtree import STRtree
+SIGS = []; NLEG = [0, 0, 0]
 for r in inf:
     if r['g'].geom_type != 'Point': continue
     k = {'street_lamp': 'lamp', 'traffic_signals': 'light', 'stop': 'stop'}.get(r['class'])
     if not k: continue
     x, z = r['g'].coords[0]
     pt = Point(x, z)
+    if k == 'light': SIGS.append((x, z)); continue          # (placed per junction below)
     if k == 'lamp' and lifted_u.contains(pt): continue      # (the bridge has its own poles now)
     if road_u.contains(pt):
-        # (lights and stop signs are often mapped on the road's centre line: stand them at the kerb instead)
-        from shapely.ops import nearest_points
+        # (stop signs are often mapped on the road's centre line: stand them at the kerb instead)
         q = nearest_points(road_u.boundary, pt)[0]; dx, dz = q.x - x, q.y - z; L = math.hypot(dx, dz) or 1
         if L > 14: continue
         x, z = q.x + dx / L * 1.2, q.y + dz / L * 1.2
+    if k == 'stop' and any(p_[0] == 'stop' and math.hypot(p_[1] - x, p_[2] - z) < 4 for p_ in props.get(tile_of(x, z), [])): continue
     props.setdefault(tile_of(x, z), []).append([k, round(x, 1), round(z, 1)])
+
+# (Nov 28) traffic lights: OpenStreetMap marks a signal per direction on the road's centre, so they used to bunch at one kerb.
+# Now: the signals of one junction are grouped, and each road coming INTO the junction gets one pole at its right-hand
+# corner, with an arm over the road and the heads facing the drivers. ['light', x, z, tx, tz, arm] (t = driving direction).
+_rg = [rd['g'] for rd in roads]; _rt = STRtree(_rg) if _rg else None
+_par = list(range(len(SIGS)))
+def _f(i):
+    while _par[i] != i: _par[i] = _par[_par[i]]; i = _par[i]
+    return i
+_gr = {}
+for i, (x, z) in enumerate(SIGS): _gr.setdefault((int(x // 22), int(z // 22)), []).append(i)
+for i, (x, z) in enumerate(SIGS):
+    a, b = int(x // 22), int(z // 22)
+    for da in (-1, 0, 1):
+        for db in (-1, 0, 1):
+            for j in _gr.get((a + da, b + db), []):
+                if j > i and math.hypot(SIGS[j][0] - x, SIGS[j][1] - z) < 22: _par[_f(j)] = _f(i)
+_cl = {}
+for i in range(len(SIGS)): _cl.setdefault(_f(i), []).append(SIGS[i])
+def _lifted(x, z): return lifted_u.contains(Point(x, z))
+for pts_ in _cl.values():
+    cx = sum(p_[0] for p_ in pts_) / len(pts_); cz = sum(p_[1] for p_ in pts_) / len(pts_)
+    near = [k_ for k_ in (_rt.query(Point(cx, cz).buffer(40)) if _rt is not None else []) if _rg[k_].distance(Point(cx, cz)) < 30]
+    near = [k_ for k_ in near if not _lifted(*nearest_points(_rg[k_], Point(cx, cz))[0].coords[0])]
+    # junction centre: where two of these roads meet, closest to the signals
+    best = None
+    for ii in range(len(near)):
+        for jj in range(ii + 1, len(near)):
+            X = _rg[near[ii]].intersection(_rg[near[jj]])
+            for q in getattr(X, 'geoms', [X]):
+                if q.is_empty or q.geom_type != 'Point': continue
+                d = math.hypot(q.x - cx, q.y - cz)
+                if d < 25 and (best is None or d < best[0]): best = (d, q.x, q.y)
+    if best: cx, cz = best[1], best[2]
+    C = Point(cx, cz)
+    legs = [k_ for k_ in near if _rg[k_].distance(C) < max(roads[k_]['w'] / 2 + 3, 6)]
+    R0 = min(18.0, max(7.0, max([roads[k_]['w'] / 2 for k_ in legs] or [4]) + 3.0))
+    placed = []
+    for k_ in legs:
+        rd = roads[k_]; g = rd['g']
+        X = g.intersection(C.buffer(R0, 16).exterior)
+        for q in getattr(X, 'geoms', [X]):
+            if q.is_empty or q.geom_type != 'Point': continue
+            s_ = g.project(q); A_ = g.interpolate(max(0, s_ - 2)); B_ = g.interpolate(min(g.length, s_ + 2))
+            tx, tz = B_.x - A_.x, B_.y - A_.y; L = math.hypot(tx, tz)
+            if L < 0.5: continue
+            tx, tz = tx / L, tz / L
+            inward = tx * (cx - q.x) + tz * (cz - q.y) > 0
+            if rd['ow'] and not inward: continue               # (one-way leaving the junction: no light for it)
+            if not inward: tx, tz = -tx, -tz
+            nx, nz = -tz, tx                                   # (right-hand side of the driver)
+            off = rd['w'] / 2 + 1.0
+            x, z = q.x + nx * off, q.y + nz * off
+            if road_u.contains(Point(x, z)):                   # (another road there: step out to its kerb)
+                b_ = nearest_points(road_u.boundary, Point(x, z))[0]
+                if math.hypot(b_.x - x, b_.y - z) < 6: x, z = b_.x + nx * 0.8, b_.y + nz * 0.8
+            if any(math.hypot(x - p_[0], z - p_[1]) < 6 for p_ in placed): NLEG[2] += 1; continue
+            arm = min(9.0, max(3.0, rd['w'] * (0.7 if rd['ow'] else 0.45)))
+            placed.append((x, z))
+            props.setdefault(tile_of(x, z), []).append(['light', round(x, 1), round(z, 1), round(tx, 2), round(tz, 2), round(arm, 1)])
+    if placed: NLEG[0] += len(placed)
+    else:                                                      # (no road found: one plain pole at the kerb)
+        q = nearest_points(road_u.boundary, C)[0] if road_u.contains(C) else C
+        props.setdefault(tile_of(q.x, q.y), []).append(['light', round(q.x, 1), round(q.y, 1)]); NLEG[1] += 1
+print('traffic signals', len(SIGS), 'junctions', len(_cl), 'poles', NLEG[0], 'plain', NLEG[1], 'merged', NLEG[2], flush=True)
+_ltb = [p_ for v in props.values() for p_ in v if p_[0] == 'light']
+_lg = {}
+for p_ in _ltb: _lg.setdefault((int(p_[1] // 10), int(p_[2] // 10)), []).append(p_)
+_TLB = sum(1 for p_ in _ltb if any(q_ is not p_ and math.hypot(q_[1] - p_[1], q_[2] - p_[2]) < 3
+                                    for da in (-1, 0, 1) for db in (-1, 0, 1) for q_ in _lg.get((int(p_[1] // 10) + da, int(p_[2] // 10) + db), [])))
+print('traffic lights within 3 m of another', _TLB, flush=True)
 
 # ---------------------------------------------------------------- trees (OpenStreetMap: single trees, tree rows, woods)
 import random
@@ -1263,6 +1338,7 @@ print('net tiles', len(NT), 'MB', round(nb / 1e6, 2))
 # can't come back unnoticed. The publish step reads checks.json from every chunk and stops if one fails.
 from collections import defaultdict
 chk = {}
+chk['traffic_lights_bunched'] = _TLB
 ends = defaultdict(list)
 for rd, (ss, pts, lvl), h in zip(roads, prof, H):
     for (x, z), hv in ((pts[0], h[0]), (pts[-1], h[-1])):
@@ -1326,7 +1402,7 @@ chk['buildings_typical_height_pct'] = round(100.0 * BAUD['no_height_data'] / max
 # for information: streets whose width was measured on the city's curbs (0 outside the City of Montréal)
 _st = [rd for rd in roads if normal(rd)]
 chk['streets_real_width_pct'] = round(100.0 * sum(1 for rd in _st if rd.get('wsrc')) / max(1, len(_st)), 1)
-LIMITS = {'wall_at_junction': 0, 'pier_on_road': 0, 'too_high_road': 0, 'roads_without_osm_pct': 25.0, 'lines_crossing': 0,
+LIMITS = {'traffic_lights_bunched': 50, 'wall_at_junction': 0, 'pier_on_road': 0, 'too_high_road': 0, 'roads_without_osm_pct': 25.0, 'lines_crossing': 0,
           # (Nov 27 build #12: 3 roads in the whole city blocked every other fix) the look checks block the map only when
           # a chunk has more than a few; a few are printed with their place ('audit:' lines) to fix in the next round
           'street_no_centre_line': 3, 'divided_half_unpainted': 3, 'lanes_no_lines': 3, 'zebra_few_bars': 3,
