@@ -2,6 +2,8 @@ name: probe
 on:
   push:
     branches: [probe]
+permissions:
+  contents: write
 jobs:
   q:
     runs-on: ubuntu-latest
@@ -10,6 +12,10 @@ jobs:
         with: { ref: main }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - run: mkdir -p out && python builder/trees.py out/citytrees.json.gz && ls -la out
-      - uses: actions/upload-artifact@v4
-        with: { name: trees, path: out/ }
+      - run: pip install -q -r builder/requirements.txt && sudo apt-get update -q >/dev/null && sudo apt-get install -y -q osmium-tool >/dev/null
+      - run: mkdir -p out && python builder/trees.py out/citytrees.json.gz
+      - run: python builder/osm.py "-73.5690,45.4500,-73.5390,45.4760" out/osm_ways.json || (sleep 60; python builder/osm.py "-73.5690,45.4500,-73.5390,45.4760" out/osm_ways.json)
+        continue-on-error: true
+      - run: |
+          cd out && git init -q -b probe-out && git config user.name gha && git config user.email gha@users.noreply.github.com
+          git add -A && git commit -qm out && git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" probe-out
