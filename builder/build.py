@@ -941,19 +941,19 @@ def _arrow_shape(code):
     if 'L' in code or 'l' in code: parts += [box(-0.12, 2.1, 1.0, 2.35), head(1.0, 2.225, -90)]
     if 'R' in code or 'r' in code: parts += [box(-1.0, 2.1, 0.12, 2.35), head(-1.0, 2.225, 90)]
     from shapely.affinity import scale as _sc
-    return _sc(unary_union(parts), 1.9, 1.7, origin=(0, 0))   # (bold, like real paint: ~5.5 m long)
+    return _sc(unary_union(parts), 1.15, 1.55, origin=(0, 0))   # (Nov 28 evening, Mazen: "too bold": slim like Codriver's, ~5 m long)
 NARROW = 0
 try:
     ARROWS = {}
     NARROW = 0
     for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
         if not rd['ow'] or rd['sub'] in ('driveway', 'parking_aisle', 'alley') or rd['cls'] in ('service', 'living_street'): continue
-        if ss[-1] < 30 or float(np.max(h)) > 0.3: continue
+        if ss[-1] < 42 or float(np.max(h)) > 0.3: continue
         tl = rd.get('tl') or ''; codes = tl.split('|') if tl else []
         if not codes and rd['cls'] in ('motorway', 'trunk'): continue      # (highways: only where the lanes are mapped)
         n = len(codes) or lanes_dir(rd); w = float(WJ[ri][-1]) if hasattr(WJ[ri], '__len__') else float(WJ[ri])
         if n < 1 or w / n < 2.4: continue
-        s_ = ss[-1] - 16.0; k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
+        s_ = ss[-1] - 27.0; k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)   # (27 m: well behind the stop line)
         t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); nrm = np.array([-t_[1], t_[0]])
         c0 = np.array([np.interp(s_, ss, pts[:, 0]), np.interp(s_, ss, pts[:, 1])])
         if JZ is not None and JZ.contains(Point(*c0)): continue
@@ -965,7 +965,7 @@ try:
             sh = _rot(ARROWS[code], ang, origin=(0, 0))
             o = -w / 2 + w / n * (k + 0.5); cx_, cz_ = c0 + nrm * o
             shapes.append(_tr(sh, cx_, cz_))
-        flat_poly(unary_union(shapes), 0.1, WHITE, 'paint'); NARROW += n
+        flat_poly(unary_union(shapes), 0.1, [188, 188, 182], 'paint'); NARROW += n   # (worn grey-white: part of the asphalt)
 except Exception as _e:                                          # (a new step-2 piece never breaks a build)
     print('lane arrows skipped:', _e, flush=True)
 print('lane arrows', NARROW, flush=True)
