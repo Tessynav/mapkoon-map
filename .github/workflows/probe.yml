@@ -13,8 +13,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -q -r builder/requirements.txt && sudo apt-get update -q >/dev/null && sudo apt-get install -y -q osmium-tool >/dev/null
-      - run: mkdir -p out && python builder/trees.py out/citytrees.json.gz
-      - run: python builder/osm.py "-73.5690,45.4500,-73.5390,45.4760" out/osm_ways.json || (sleep 60; python builder/osm.py "-73.5690,45.4500,-73.5390,45.4760" out/osm_ways.json)
+      - run: mkdir -p out
+      - run: python builder/osm.py "-73.5850,45.4600,-73.5380,45.5050" out/osm_ways.json || (sleep 60; python builder/osm.py "-73.5850,45.4600,-73.5380,45.5050" out/osm_ways.json)
         continue-on-error: true
       - run: |
           cd out && git init -q -b probe-out && git config user.name gha && git config user.email gha@users.noreply.github.com
