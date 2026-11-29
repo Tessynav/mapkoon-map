@@ -933,16 +933,21 @@ for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
 # junction: from OpenStreetMap's turn:lanes where mapped, else a straight arrow in every lane of a one-way street
 from shapely.affinity import rotate as _rot, translate as _tr
 def _arrow_shape(code):
-    parts = [box(-0.12, 0, 0.12, 2.4)]           # (built pointing +y: the shaft; heads added per direction)
+    """(Nov 28, 23:05, Mazen: "very big, and covering the width of the road") a smaller arrow: ~4 m long, the turn arms
+    short, so it fits inside its own lane; built pointing +y, centred on x = 0"""
     def head(x, y, ang):
-        return _rot(Polygon([(-0.42, 0), (0.42, 0), (0, 1.1)]), ang, origin=(0, 0)).buffer(0) if False else _tr(_rot(Polygon([(-0.42, 0), (0.42, 0), (0, 1.1)]), ang, origin=(0, 0)), x, y)
-    if 'T' in code or not code: parts += [box(-0.12, 2.4, 0.12, 3.2), head(0, 3.2, 0)]
+        return _tr(_rot(Polygon([(-0.3, 0), (0.3, 0), (0, 0.75)]), ang, origin=(0, 0)), x, y)
+    parts = [box(-0.08, 0, 0.08, 2.2)]
+    if 'T' in code or not code: parts += [box(-0.08, 2.2, 0.08, 2.8), head(0, 2.8, 0)]
     # (map x/z with z to the south: after turning the shape onto the road, its +x side is the driver's LEFT)
-    if 'L' in code or 'l' in code: parts += [box(-0.12, 2.1, 1.0, 2.35), head(1.0, 2.225, -90)]
-    if 'R' in code or 'r' in code: parts += [box(-1.0, 2.1, 0.12, 2.35), head(-1.0, 2.225, 90)]
-    from shapely.affinity import scale as _sc
-    return _sc(unary_union(parts), 1.15, 1.55, origin=(0, 0))   # (Nov 28 evening, Mazen: "too bold": slim like Codriver's, ~5 m long)
+    if 'L' in code or 'l' in code: parts += [box(-0.08, 1.9, 0.55, 2.06), head(0.55, 1.98, -90)]
+    if 'R' in code or 'r' in code: parts += [box(-0.55, 1.9, 0.08, 2.06), head(-0.55, 1.98, 90)]
+    sh = unary_union(parts); x0, _, x1, _ = sh.bounds
+    return _tr(sh, -(x0 + x1) / 2, 0)               # (centred in the lane even with a turn arm)
+
+
 NARROW = 0
+ARRDBG = []
 try:
     ARROWS = {}
     NARROW = 0
@@ -956,19 +961,42 @@ try:
         s_ = ss[-1] - 27.0; k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)   # (27 m: well behind the stop line)
         t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); nrm = np.array([-t_[1], t_[0]])
         c0 = np.array([np.interp(s_, ss, pts[:, 0]), np.interp(s_, ss, pts[:, 1])])
+        w = float(np.interp(s_, ss, WJ[ri])) if hasattr(WJ[ri], '__len__') else float(WJ[ri])   # (the width where the arrow is painted)
+        if w / n < 2.4: continue
         if JZ is not None and JZ.contains(Point(*c0)): continue
         ang = math.degrees(math.atan2(t_[1], t_[0])) - 90      # (shape's +y onto the driving direction)
         shapes = []
         for k in range(n):
             code = codes[k] if codes else 'T'
             if code not in ARROWS: ARROWS[code] = _arrow_shape(code)
-            sh = _rot(ARROWS[code], ang, origin=(0, 0))
+            sh0 = ARROWS[code]; bx0, _, bx1, _ = sh0.bounds; lw_ = w / n
+            from shapely.affinity import scale as _sc
+            f_ = min(1.0, (lw_ - 1.0) / max(bx1 - bx0, 0.1))     # (never wider than the lane, 50 cm clear of each line)
+            if f_ < 0.45: continue
             o = -w / 2 + w / n * (k + 0.5); cx_, cz_ = c0 + nrm * o
-            shapes.append(_tr(sh, cx_, cz_))
+            # (its lane's two lines here, following the road's real width along the arrow: 30 cm clear of both)
+            Wv = np.asarray(WJ[ri], float) if hasattr(WJ[ri], '__len__') else np.full(len(pts), float(WJ[ri]))
+            dd_ = np.gradient(pts, axis=0); dd_ /= (np.linalg.norm(dd_, axis=1)[:, None] + 1e-9); NN_ = np.column_stack([-dd_[:, 1], dd_[:, 0]])
+            lo_ = -Wv / 2 + Wv / n * k + (0.4 if k == 0 else 0); hi_ = -Wv / 2 + Wv / n * (k + 1) - (0.4 if k == n - 1 else 0)
+            LB = LineString(pts + NN_ * lo_[:, None]); RB = LineString(pts + NN_ * hi_[:, None])
+            for _t in range(5):
+                cand = _tr(_rot(_sc(sh0, f_, f_, origin=(0, 0)), ang, origin=(0, 0)), cx_, cz_)
+                if cand.distance(LB) >= 0.3 and cand.distance(RB) >= 0.3: break
+                f_ *= 0.85
+            else:
+                continue
+            if f_ < 0.45: continue
+            shapes.append(cand)
+            if os.environ.get('MK_ARROWDBG') and code not in ('T', ''):
+                Q_ = np.array(shapes[-1].exterior.coords) - c0; lat = Q_ @ nrm
+                ARRDBG.append((list(shapes[-1].exterior.coords), [list(x) for x in pts.tolist()], [float(v) for v in (WJ[ri] if hasattr(WJ[ri], '__len__') else [WJ[ri]] * len(pts))], n))
+                print('arrowdbg', code, 'w %.2f n %d lane %.2f..%.2f arrow %.2f..%.2f' % (w, n, -w / 2 + w / n * k, -w / 2 + w / n * (k + 1), lat.min(), lat.max()), flush=True)
+        if codes and any(set(c_) & set('LlRr') for c_ in codes) and NARROW < 40: print('audit: turn arrows %s at %.5f,%.5f heading %.0f' % (tl, LAT0 - c0[1] / KY, c0[0] / KX + LON0, math.degrees(math.atan2(t_[0], -t_[1])) % 360), flush=True)
         flat_poly(unary_union(shapes), 0.1, [188, 188, 182], 'paint'); NARROW += n   # (worn grey-white: part of the asphalt)
 except Exception as _e:                                          # (a new step-2 piece never breaks a build)
     print('lane arrows skipped:', _e, flush=True)
 print('lane arrows', NARROW, flush=True)
+if os.environ.get('MK_ARROWDBG'): json.dump(ARRDBG, open('/tmp/arrdbg.json', 'w'))
 
 # (Nov 28, step 2) painted bike lanes (OpenStreetMap cycleway=lane / cycleway:right|left|both): a green strip along the
 # curb with a white line on the traffic side, like Montréal's painted lanes
