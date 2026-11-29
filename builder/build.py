@@ -1366,7 +1366,8 @@ for r in inf:
 # (Nov 28) traffic lights: OpenStreetMap marks a signal per direction on the road's centre, so they used to bunch at one kerb.
 # Now: the signals of one junction are grouped, and each road coming INTO the junction gets one pole at its right-hand
 # corner, with an arm over the road and the heads facing the drivers. ['light', x, z, tx, tz, arm] (t = driving direction).
-NSTOPL = [0]
+NSTOPL = [0, 0]
+STOPSEGS = []
 
 
 def stop_line(k_, x, z, tx, tz):
@@ -1377,10 +1378,33 @@ def stop_line(k_, x, z, tx, tz):
     ss_, pts_, _ = prof[k_]; i = int(np.argmin(np.hypot(pts_[:, 0] - x, pts_[:, 1] - z)))
     hv = float(H[k_][i])
     if hv > 0.3: return
-    nx, nz = -tz, tx; w = rd['w']
+    # (Nov 28 evening, Mazen's picture: a slanted stop line across the yellow line, two crossing in a V) only on a
+    # straight piece of road, square to the road there, and never touching another road's centre line or another stop line
+    g = rd['g']; s0 = g.project(Point(x, z)); L = g.length
+    if s0 < 6 or s0 > L - 6: NSTOPL[1] += 1; return
+    def _dir(a, b):
+        A_, B_ = g.interpolate(a), g.interpolate(b); dx_, dz_ = B_.x - A_.x, B_.y - A_.y; l_ = math.hypot(dx_, dz_) or 1
+        return dx_ / l_, dz_ / l_
+    d1, d2 = _dir(s0 - 6, s0), _dir(s0, s0 + 6)
+    if d1[0] * d2[0] + d1[1] * d2[1] < math.cos(math.radians(12)): NSTOPL[1] += 1; return     # (a bend: no stop line)
+    ux, uz = _dir(s0 - 4, s0 + 4)
+    if ux * tx + uz * tz < 0: ux, uz = -ux, -uz
+    q = g.interpolate(s0); x, z, tx, tz = q.x, q.y, ux, uz
+    nx, nz = -tz, tx; w = float(WJ[k_][i]) if hasattr(WJ[k_], '__len__') else float(WJ[k_])
     o0, o1 = (-w / 2 + 0.3, w / 2 - 0.3) if rd['ow'] else (0.25, w / 2 - 0.3)
     if o1 - o0 < 1.5: return
-    P = np.array([[x + nx * o0, z + nz * o0], [x + nx * o1, z + nz * o1]])
+    # (the stop line goes just before a painted crosswalk, never on it: stepped back up to 10 m)
+    XB = [d.buffer(2.3) for d in DRAWN if d.distance(Point(x, z)) < 25]
+    for back in np.arange(0.0, 10.5, 0.5):
+        cx_, cz_ = x - tx * back, z - tz * back
+        P = np.array([[cx_ + nx * o0, cz_ + nz * o0], [cx_ + nx * o1, cz_ + nz * o1]])
+        seg = LineString(P).buffer(0.3)
+        if not any(b.intersects(seg) for b in XB): break
+    else:
+        NSTOPL[1] += 1; return
+    if any(j != k_ and _rg[j].intersects(seg) for j in _rt.query(seg)): NSTOPL[1] += 1; return
+    if any(o.intersects(seg) for o in STOPSEGS): NSTOPL[1] += 1; return
+    STOPSEGS.append(seg)
     offset_strip(P, np.array([hv, hv]), 0.25, 0.095, WHITE, 'paint'); NSTOPL[0] += 1
 
 
@@ -1472,7 +1496,7 @@ try:
         stop_line(k_, q.x, q.y, tx, tz)
 except Exception as _e:
     print('stop lines skipped:', _e, flush=True)
-print('stop lines', NSTOPL[0], flush=True)
+print('stop lines', NSTOPL[0], 'left out (bend, crossing a road, a crosswalk or another line)', NSTOPL[1], flush=True)
 print('traffic signals', len(SIGS), 'junctions', len(_cl), 'poles', NLEG[0], 'plain', NLEG[1], 'merged', NLEG[2], flush=True)
 _ltb = [p_ for v in props.values() for p_ in v if p_[0] == 'light']
 _lg = {}
