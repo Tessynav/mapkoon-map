@@ -539,7 +539,7 @@ def curb_faces(poly, col, lname):
                 if math.hypot(x1 - x0, z1 - z0) < 0.05: continue
                 tk = tile_of((x0 + x1) / 2, (z0 + z1) / 2)
                 if not owned(tk): continue
-                layer(tk, lname).add([x0, CURB_Y0, z0, x0, CURB_Y1, z0, x1, CURB_Y1, z1, x1, CURB_Y0, z1], col * 4, [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2])
+                layer(tk, lname).add([x0, CURB_Y0, z0, x0, CURB_Y1, z0, x1, CURB_Y1, z1, x1, CURB_Y0, z1], col * 4, [0, 1, 2, 0, 2, 3])   # (once: twice made it black)
 
 
 NWALK = [0, 0]
@@ -865,7 +865,9 @@ def barrier(P, Y):
                 q = P[k] + N[k] * o; pts_ += [float(q[0]), float(Y[k] + y), float(q[1])]
         for j in range(m - 1):
             a, b = 4 * j, 4 * (j + 1)
-            for u in range(3): I += [a + u, a + u + 1, b + u + 1, a + u, b + u + 1, b + u, a + u, b + u + 1, a + u + 1, a + u, b + u, b + u + 1]
+            # (Nov 29: each face drawn twice, once per side, made the app's light cancel out: a BLACK wall. Once is enough:
+            # the app draws both sides of a face)
+            for u in range(3): I += [a + u, a + u + 1, b + u + 1, a + u, b + u + 1, b + u]
         cols = []
         for k in range(m): cols += [150, 152, 156] + [238, 238, 234] + [238, 238, 234] + [150, 152, 156]
         layer(tk, 'deck').add(pts_, cols, I)
@@ -903,6 +905,10 @@ try:
                 dd, j, Q_, hj, gap = hit
                 # (the middle of the gap between the two inner edges)
                 v = np.array([Q_.x - P_.x, Q_.y - P_.y]) / (dd or 1); c = np.array([P_.x, P_.y]) + v * (wi / 2 + max(gap, 0) / 2)
+                # (Nov 29, Mazen's drive on the A10: the wall left the median and crossed the lanes, black) only straight
+                # across to the other half (not diagonally at a road's end), and a jump of more than 6 m starts a new wall
+                if abs(float(np.dot(v, t_))) > 0.3: _flush(); continue
+                if run_P and float(np.hypot(*(c - run_P[-1]))) > 6.0: _flush()
                 run_P.append(c); run_Y.append((hi + hj) / 2)
             else: _flush()
         _flush()
