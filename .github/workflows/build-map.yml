@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       chunks: ${{ steps.p.outputs.chunks }}
+      chunks2: ${{ steps.p.outputs.chunks2 }}
       boroughs: ${{ steps.p.outputs.boroughs }}
     steps:
       - uses: actions/checkout@v4
@@ -111,10 +112,44 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: 'tiles-${{ matrix.chunk }}', path: out/, retention-days: 2 }
 
+  # (Nov 29: more than 256 chunks with Hemmingford: GitHub runs at most 256 jobs from one list, so a second list)
+  chunk2:
+    needs: [plan, heights]
+    # a missing height file only means default heights there; the map is still built
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.chunks2 != '["none"]' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # (238 chunks: one network hiccup must not cancel the others; the publish guard checks every part)
+      max-parallel: 20
+      matrix:
+        chunk: ${{ fromJSON(needs.plan.outputs.chunks2) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip, cache-dependency-path: builder/requirements.txt }
+      - run: pip install -r builder/requirements.txt
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: plan }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'heights-*', path: h, merge-multiple: true }
+      - name: Build tiles
+        run: |
+          read T B < <(python -c "import json;c=[c for c in json.load(open('plan/plan.json'))['chunks'] if c['id']=='${{ matrix.chunk }}'][0];print(c['tiles'],c['bbox'])")
+          python builder/overture.py read plan/idx.json "$B" data
+          cp plan/osm_ways.json data/
+          cp plan/osm_bld.json data/ 2>/dev/null || echo 'no OpenStreetMap building heights file'
+          cp plan/city.json.gz data/ 2>/dev/null || echo 'no city widths file: estimated widths'
+          cp plan/citybld.json.gz data/ 2>/dev/null || echo 'no city floors file'
+          cp plan/citytrees.json.gz data/ 2>/dev/null || echo 'no city trees file'
+          python builder/build.py data out --tiles="$T" --heights h
+      - uses: actions/upload-artifact@v4
+        with: { name: 'tiles-${{ matrix.chunk }}', path: out/, retention-days: 2 }
+
   # (Nov 27, build #14: the map was ready but the website step couldn't find the files packed in the same job) packing and
   # sending are two jobs, as GitHub's own Pages example does
   publish:
-    needs: chunk
+    needs: [chunk, chunk2]
+    if: ${{ !cancelled() && needs.chunk.result == 'success' && (needs.chunk2.result == 'success' || needs.chunk2.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

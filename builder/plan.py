@@ -9,10 +9,14 @@ T = 500.0
 CH = 8        # tiles per chunk side (4 km)
 PAD = 300.0   # metres of data read around each chunk, so shapes that cross the edge are whole
 UA = 'Mozilla/5.0 (X11; Linux x86_64) MapKoon map builder'
+# (Nov 29: Mazen goes to Allardyce Farm, Hemmingford) extra boxes built with a region: south of the map to Hemmingford,
+# Lacolle and the A15 / 219 / 202 roads there
+EXTRA = {'montreal': [[-73.80, 45.00, -73.35, 45.28]]}
 REGIONS = {
     # (Nov 28, Mazen drove past the edge on the 30) greater Montréal: Vaudreuil-Dorion to Chambly/Saint-Jean, Beauharnois
     # and Châteauguay to Terrebonne, Repentigny and Blainville (238 chunks; GitHub allows 256 in one matrix)
     'montreal': [-74.10, 45.28, -73.25, 45.78],
+
     # the small test area used for the preview (Verdun, Nuns' Island, Pointe-Saint-Charles)
     'test': [-73.59, 45.44, -73.49, 45.48],
 }
@@ -50,9 +54,22 @@ if __name__ == '__main__':
         for cz in range(TZ0, TZ1, CH):
             t = [cx, cz, min(cx + CH, TX1), min(cz + CH, TZ1)]
             chunks.append({'id': '%d_%d' % (cx, cz), 'tiles': ','.join(map(str, t)), 'bbox': ','.join(map(str, chunk_bbox(t)))})
+    # (the extra boxes: their own chunks, starting where the main area ends so no tile is built twice)
+    for eW, eS, eE, eN in EXTRA.get(reg, []):
+        a0, b0 = to_xz(eW, eN); a1, b1 = to_xz(eE, eS)
+        ex0, ez0, ex1, ez1 = math.floor(a0 / T), max(math.floor(b0 / T), TZ1), math.floor(a1 / T) + 1, math.floor(b1 / T) + 1
+        for cx in range(ex0, ex1, CH):
+            for cz in range(ez0, ez1, CH):
+                t = [cx, cz, min(cx + CH, ex1), min(cz + CH, ez1)]
+                chunks.append({'id': '%d_%d' % (cx, cz), 'tiles': ','.join(map(str, t)), 'bbox': ','.join(map(str, chunk_bbox(t)))})
+        W, S, E = min(W, eW), min(S, eS), max(E, eE)
+        TX0, TX1, TZ1 = min(TX0, ex0), max(TX1, ex1), max(TZ1, ez1)
     bs = boroughs() if reg == 'montreal' else [b for b in boroughs() if b['id'] in ('verdun', 'sud-ouest')]
     json.dump({'region': reg, 'bbox': [W, S, E, N], 'tiles': [TX0, TZ0, TX1, TZ1], 'chunks': chunks, 'boroughs': bs},
               open(os.path.join(outdir, 'plan.json'), 'w'), indent=1)
-    print('chunks=' + json.dumps([c['id'] for c in chunks]))
+    # (GitHub runs at most 256 jobs from one list: two lists, two chunk jobs)
+    ids = [c['id'] for c in chunks]
+    print('chunks=' + json.dumps(ids[:200]))
+    print('chunks2=' + json.dumps(ids[200:] or ['none']))
     print('boroughs=' + json.dumps([b['id'] for b in bs]))
     sys.stderr.write('%d chunks, %d height files\n' % (len(chunks), len(bs)))
