@@ -976,6 +976,11 @@ NBIKE = 0
 try:
     NBIKE = 0
     BIKEG = [46, 128, 70]
+    from shapely.affinity import rotate as _rot, translate as _tr
+    # (a bike pictogram, 1.7 m long, built facing +y: two wheels and the frame)
+    _wh = lambda y: Point(0, y).buffer(0.36).difference(Point(0, y).buffer(0.26))
+    BIKE_SYM = unary_union([_wh(-0.55), _wh(0.55), LineString([(0, -0.55), (0, 0.05), (0, 0.55)]).buffer(0.06),
+                            LineString([(0, 0.05), (0.25, -0.15), (0, -0.55)]).buffer(0.05), LineString([(-0.22, 0.45), (0.22, 0.45)]).buffer(0.05)])
     for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
         bk = rd.get('bk')
         if not bk or len(pts) < 2: continue
@@ -984,7 +989,25 @@ try:
         for sg in ((1, -1) if bk == 'B' else (1,) if bk == 'R' else (-1,)):
             # (right of the way's direction is +: the same side convention as the lane lines)
             o_mid = sg * (w / 2 - 1.05); o_line = sg * (w / 2 - 1.85)
-            dashes(pts, h, o_mid, 1, 0, 0.75, BIKEG, ri); dashes(pts, h, o_line, 1, 0, 0.07, WHITE, ri)
+            # (Nov 28 evening, Mazen: like Montréal's real lanes) a white line and a bike symbol every ~45 m; green only
+            # where the lane crosses an intersection (like Codriver's green crossings)
+            dashes(pts, h, o_line, 1, 0, 0.07, WHITE, ri)
+            d_ = np.gradient(pts, axis=0); d_ /= (np.linalg.norm(d_, axis=1)[:, None] + 1e-9); N_ = np.column_stack([-d_[:, 1], d_[:, 0]])
+            M_ = pts + N_ * np.asarray(o_mid).reshape(-1, 1)
+            inj = np.array([bool(JZ is not None and JZ.contains(Point(*m))) for m in M_])
+            k = 0
+            while k < len(M_):
+                if not inj[k]: k += 1; continue
+                k2 = k
+                while k2 + 1 < len(M_) and inj[k2 + 1]: k2 += 1
+                a_, b_ = max(0, k - 1), min(len(M_) - 1, k2 + 1)
+                if b_ > a_: offset_strip(M_[a_:b_ + 1], h[a_:b_ + 1], 0.8, 0.085, BIKEG, 'paint')
+                k = k2 + 1
+            for s_ in np.arange(20.0, ss[-1] - 12.0, 45.0):
+                j_ = min(len(pts) - 1, int(np.searchsorted(ss, s_)))
+                if inj[j_] or float(h[j_]) > 0.3: continue
+                ang_ = math.degrees(math.atan2(d_[j_][1], d_[j_][0])) - 90
+                flat_poly(_tr(_rot(BIKE_SYM, ang_, origin=(0, 0)), float(M_[j_][0]), float(M_[j_][1])), 0.1, [196, 196, 190], 'paint')
         NBIKE += 1
         if NBIKE <= 3: print('audit: bike lane %s on %s at %.5f,%.5f heading %.0f' % (bk, rd.get('nm'), LAT0 - pts[len(pts)//2][1] / KY, pts[len(pts)//2][0] / KX + LON0, math.degrees(math.atan2(pts[-1][0]-pts[0][0], -(pts[-1][1]-pts[0][1]))) % 360), flush=True)
 except Exception as _e:                                          # (a new step-2 piece never breaks a build)
