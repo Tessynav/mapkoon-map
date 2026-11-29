@@ -119,19 +119,26 @@ if __name__ == '__main__':
     work = os.path.dirname(os.path.abspath(out)) or '.'
     if not src:
         src = os.path.join(work, 'source.osm.pbf')
-        # (Nov 26: one build failed on "Network is unreachable" for a few seconds; the 4 tries came right after each other)
-        # wait longer between tries: 30 s, 1, 2, 4 minutes
+        # (Nov 26-29: Geofabrik sometimes unreachable from a GitHub machine: "Network is unreachable" (no IPv6 route) or
+        # "Connection refused". Each round tries Geofabrik normally, Geofabrik over IPv4, then the openstreetmap.fr
+        # mirror of the same Québec file; waits grow between rounds)
         import time, socket
-        # (Nov 29: "Network is unreachable" 5 times in a row on one GitHub machine: its IPv6 had no route. IPv4 only.)
         _gai = socket.getaddrinfo
-        socket.getaddrinfo = lambda h, *a, **k: [r for r in _gai(h, *a, **k) if r[0] == socket.AF_INET] or _gai(h, *a, **k)
-        for a in range(5):
-            try:
-                with urllib.request.urlopen(SRC, timeout=600) as r, open(src, 'wb') as f: shutil.copyfileobj(r, f, 2 ** 22)
-                break
-            except Exception as e:
-                if a == 4: raise
-                print('retry download in', 30 * 2 ** a, 's:', e, flush=True); time.sleep(30 * 2 ** a)
+        v4 = lambda h, *a, **k: [r for r in _gai(h, *a, **k) if r[0] == socket.AF_INET] or _gai(h, *a, **k)
+        TRIES = [(SRC, False), (SRC, True), ('https://download.openstreetmap.fr/extracts/north-america/canada/quebec-latest.osm.pbf', False)]
+        ok = False
+        for rnd in range(4):
+            for url, ipv4 in TRIES:
+                socket.getaddrinfo = v4 if ipv4 else _gai
+                try:
+                    with urllib.request.urlopen(url, timeout=600) as r, open(src, 'wb') as f: shutil.copyfileobj(r, f, 2 ** 22)
+                    if os.path.getsize(src) > 100 * 2 ** 20: ok = True; print('downloaded from', url, 'IPv4' if ipv4 else '', flush=True); break
+                except Exception as e:
+                    print('download failed', url, 'IPv4' if ipv4 else '', e, flush=True)
+            socket.getaddrinfo = _gai
+            if ok: break
+            print('next round in', 30 * 2 ** rnd, 's', flush=True); time.sleep(30 * 2 ** rnd)
+        if not ok: raise SystemExit('OpenStreetMap download failed from every source')
         print('downloaded MB', os.path.getsize(src) // 2 ** 20, flush=True)
     cut = os.path.join(work, 'area.osm.pbf')
     subprocess.run(['osmium', 'extract', '-b', bb, '-s', 'smart', '--overwrite', '-o', cut, src], check=True)
