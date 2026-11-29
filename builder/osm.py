@@ -121,7 +121,10 @@ if __name__ == '__main__':
         src = os.path.join(work, 'source.osm.pbf')
         # (Nov 26: one build failed on "Network is unreachable" for a few seconds; the 4 tries came right after each other)
         # wait longer between tries: 30 s, 1, 2, 4 minutes
-        import time
+        import time, socket
+        # (Nov 29: "Network is unreachable" 5 times in a row on one GitHub machine: its IPv6 had no route. IPv4 only.)
+        _gai = socket.getaddrinfo
+        socket.getaddrinfo = lambda h, *a, **k: [r for r in _gai(h, *a, **k) if r[0] == socket.AF_INET] or _gai(h, *a, **k)
         for a in range(5):
             try:
                 with urllib.request.urlopen(SRC, timeout=600) as r, open(src, 'wb') as f: shutil.copyfileobj(r, f, 2 ** 22)
