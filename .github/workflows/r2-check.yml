@@ -1,0 +1,23 @@
+name: r2-check
+# Checks that the R2 keys work: uploads a small test file to the mapkoon-map bucket and reads it back through
+# https://map.mapkoon.com (as the app will), showing the CORS answer.
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Upload a test file to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          test -n "${{ secrets.R2_ACCOUNT_ID }}" || { echo "R2_ACCOUNT_ID missing"; exit 1; }
+          echo "account id length: $(printf %s '${{ secrets.R2_ACCOUNT_ID }}' | wc -c)"
+          echo "mapkoon r2 ok $(date -u)" > r2test.txt
+          aws s3 cp r2test.txt s3://mapkoon-map/r2test.txt --endpoint-url "https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com" --content-type text/plain
+          aws s3 ls s3://mapkoon-map/ --endpoint-url "https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+      - name: Read it back through map.mapkoon.com
+        run: |
+          for i in 1 2 3; do
+            curl -s -D - -H "Origin: https://app.mapkoon.com" https://map.mapkoon.com/r2test.txt && break; sleep 20; done
