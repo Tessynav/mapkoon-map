@@ -21,8 +21,16 @@ jobs:
           print(len(d['tiles']),'tiles',len(d['net']),'road files')
           P
           cat list.txt | xargs -P 24 -I{} sh -c "curl -sf --retry 4 $B/{} -o {} || echo MISSING {}" > missing.txt
-          wc -l < missing.txt | xargs echo "missing:"; head missing.txt
-          rm list.txt missing.txt
+          wc -l < missing.txt | xargs echo "missing after pass 1:"
+          # (Nov 30, first copy: 1368 pieces failed, GitHub Pages slowing down too many requests) second and third
+          # passes for the failed ones, slower
+          for pass in 2 3; do
+            sed 's/^MISSING //' missing.txt > again.txt; : > missing.txt
+            cat again.txt | xargs -P 4 -I{} sh -c "curl -sf --retry 6 --retry-delay 2 $B/{} -o {} || echo MISSING {}" > missing.txt
+            wc -l < missing.txt | xargs echo "missing after pass $pass:"; [ -s missing.txt ] || break; sleep 30
+          done
+          head missing.txt
+          rm list.txt missing.txt again.txt
           du -sh . ; find . -type f | wc -l
       - name: Upload to R2
         env:
