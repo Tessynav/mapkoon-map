@@ -31,7 +31,7 @@ jobs:
           python builder/plan.py montreal plan > /dev/null
           python builder/overture.py index "$W,$S,$E,$N" idx.json
           python builder/overture.py read idx.json "$W,$S,$E,$N" data
-          python builder/heights.py "${{ inputs.borough }}" plan/plan.json idx.json "h/heights_${{ inputs.borough }}.json"
+          mkdir -p h; python builder/heights.py "${{ inputs.borough }}" plan/plan.json idx.json "h/heights_${{ inputs.borough }}.json" || echo "no laser heights here"
           git fetch --depth 1 origin city && git worktree add city-data FETCH_HEAD && python builder/city.py prep city-data data/city.json.gz
           sudo apt-get update -q > /dev/null && sudo apt-get install -y -q osmium-tool > /dev/null
           python builder/osm.py "$W,$S,$E,$N" data/osm_ways.json
