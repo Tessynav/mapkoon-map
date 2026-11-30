@@ -619,29 +619,41 @@ flat_poly(sw_u, 0.12, [168, 168, 162], 'walk')
 # Both now as in v2. The sidewalks stop short of other roads (never across a crossing street) and skip real ones.
 NCURB = NGWALK = 0
 try:
+    # (built piece by piece: buffering the merged road shapes of a whole city area took 9 minutes per area)
+    import time as _tm; from shapely.strtree import STRtree; _t0 = _tm.time()
     WALKCLS = ('primary', 'secondary', 'tertiary', 'residential', 'unclassified')
-    curbs = []; gw = []
+    curbs = []; rings = []; rpolys = []
     for cls_, sub_, P_, W_ in GROUND_PIECES:
         if len(P_) < 2: continue
         L_ = LineString(P_)
         if L_.length < 1: continue
         hw_ = float(np.median(W_)) / 2
+        k_ = len(rpolys); rpolys.append(L_.buffer(hw_ + 1.0, cap_style='flat', quad_segs=2))
         curbs.append(L_.buffer(hw_ + 0.3, cap_style='flat', quad_segs=2))
         if cls_ in WALKCLS and sub_ != 'link' and L_.length > 12:
-            gw.append(L_.buffer(hw_ + 2.3, cap_style='flat', quad_segs=2).difference(L_.buffer(hw_ + 0.3, cap_style='flat', quad_segs=2)))
-    near_roads = road_u.buffer(1.0)
-    cu = unary_union(curbs).difference(road_u).buffer(0) if curbs else Polygon()
-    if gw:
-        g_ = unary_union(gw).difference(near_roads).difference(drive_u.buffer(0.5))
-        if CWALK is not None and not CWALK.is_empty: g_ = g_.difference(CWALK.buffer(2.5))
-        if not sw_u.is_empty: g_ = g_.difference(sw_u.buffer(2.0))
-        if lifted_parts: g_ = g_.difference(unary_union(lifted_parts).buffer(1))
-        g_ = g_.buffer(-0.05).buffer(0.05)
-        g_ = unary_union([q for q in (g_.geoms if hasattr(g_, 'geoms') else [g_]) if q.area > 6]) if not g_.is_empty else g_
-        if not g_.is_empty:
-            flat_poly(g_, CURB_Y1, [198, 198, 192], 'walk'); curb_faces(g_.simplify(0.1), [232, 232, 228], 'walk'); NGWALK = round(g_.area)
-        cu = cu.difference(g_) if not g_.is_empty else cu
+            rings.append((k_, L_.buffer(hw_ + 2.3, cap_style='flat', quad_segs=2).difference(curbs[-1])))
+    RT = STRtree(rpolys) if rpolys else None
+    _cw = prep(CWALK) if (CWALK is not None and not CWALK.is_empty) else None
+    _sw = prep(sw_u) if not sw_u.is_empty else None
+    _lf = STRtree(lifted_parts) if lifted_parts else None
+    _dr = STRtree(flat_parts['drive']) if flat_parts['drive'] else None
+    keep = []
+    for k_, rg in rings:
+        if rg.is_empty: continue
+        if (_cw is not None and _cw.intersects(rg)) or (_sw is not None and _sw.intersects(rg)): continue   # (real sidewalks here)
+        cut = [rpolys[m] for m in RT.query(rg) if m != k_]
+        if _lf is not None: cut += [lifted_parts[m].buffer(1) for m in _lf.query(rg)]
+        if _dr is not None: cut += [flat_parts['drive'][m].buffer(0.5) for m in _dr.query(rg)]
+        q = rg.difference(unary_union(cut)) if cut else rg
+        for pp in (q.geoms if hasattr(q, 'geoms') else [q]):
+            if pp.geom_type == 'Polygon' and pp.area > 6: keep.append(pp)
+    g_ = unary_union(keep).difference(road_u) if keep else Polygon()
+    if not g_.is_empty:
+        flat_poly(g_, CURB_Y1, [198, 198, 192], 'walk'); curb_faces(g_.simplify(0.1), [232, 232, 228], 'walk'); NGWALK = round(g_.area)
+    cu = unary_union(curbs).difference(road_u) if curbs else Polygon()
+    if not g_.is_empty and not cu.is_empty: cu = cu.difference(g_)
     if not cu.is_empty: flat_poly(cu, 0.065, [154, 158, 163], 'road'); NCURB = round(cu.area)
+    print('curbs and sidewalks took %.0f s' % (_tm.time() - _t0), flush=True)
 except Exception as _e:
     print('curbs and sidewalks (v2 style) skipped:', _e, flush=True)
 print('curb strips m2', NCURB, 'sidewalks (v2 style) m2', NGWALK, flush=True)
