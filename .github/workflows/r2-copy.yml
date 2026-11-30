@@ -1,0 +1,46 @@
+name: r2-copy
+# Copies the map that is live on GitHub Pages (app.mapkoon.com/mapkoon-map/) into the R2 bucket, so the app can read
+# it from https://map.mapkoon.com. Same files, same names: index.json, t/<x>_<z>.bin.gz, n/<k>.json.gz.
+on: workflow_dispatch
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Download the live map
+        run: |
+          B=https://app.mapkoon.com/mapkoon-map
+          mkdir -p m/t m/n && cd m
+          curl -sf $B/index.json -o index.json
+          python3 - <<'P'
+          import json
+          d=json.load(open('index.json'))
+          with open('list.txt','w') as f:
+              for t in d['tiles']: f.write(f"t/{t[0]}_{t[1]}.bin.gz\n")
+              for k in d['net']: f.write(f"n/{k}.json.gz\n")
+          print(len(d['tiles']),'tiles',len(d['net']),'road files')
+          P
+          cat list.txt | xargs -P 24 -I{} sh -c "curl -sf --retry 4 $B/{} -o {} || echo MISSING {}" > missing.txt
+          wc -l < missing.txt | xargs echo "missing:"; head missing.txt
+          rm list.txt missing.txt
+          du -sh . ; find . -type f | wc -l
+      - name: Upload to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          E="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          cd m
+          aws configure set default.s3.max_concurrent_requests 64
+          # the map pieces never change under the same build: cached for a day; index.json only 5 minutes
+          aws s3 sync t s3://mapkoon-map/t --endpoint-url "$E" --content-type application/octet-stream --cache-control "public, max-age=86400" --only-show-errors
+          aws s3 sync n s3://mapkoon-map/n --endpoint-url "$E" --content-type application/octet-stream --cache-control "public, max-age=86400" --only-show-errors
+          aws s3 cp index.json s3://mapkoon-map/index.json --endpoint-url "$E" --content-type application/json --cache-control "public, max-age=300"
+          aws s3 rm s3://mapkoon-map/r2test.txt --endpoint-url "$E" || true
+          aws s3 ls s3://mapkoon-map/ --endpoint-url "$E" --summarize | tail -3
+      - name: Check through map.mapkoon.com
+        run: |
+          curl -s -o /dev/null -w "index.json %{http_code} %{size_download} bytes\n" -H "Origin: https://app.mapkoon.com" https://map.mapkoon.com/index.json
+          K=$(python3 -c "import json;d=json.load(open('m/index.json'));t=d['tiles'][len(d['tiles'])//2];print(f'{t[0]}_{t[1]}')")
+          curl -s -D - -o /dev/null -H "Origin: https://app.mapkoon.com" https://map.mapkoon.com/t/$K.bin.gz | grep -i "^HTTP\|access-control\|cf-cache\|content-length"
