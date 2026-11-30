@@ -914,7 +914,7 @@ print('merges with a hatched tip', ngore, flush=True)
 # 35 m, opposite way) is a divided road: both halves get the real edge lines (yellow on the left, white on the right)
 OW_I = [i for i, rd in enumerate(roads) if rd['ow'] and rd['sub'] not in ('driveway', 'parking_aisle', 'alley') and rd['cls'] not in ('service', 'living_street') and PLINE[i] is not None]
 OW_T = STRtree([PLINE[i] for i in OW_I]) if OW_I else None
-DIV = set()
+DIV = set(); PARTNER = {}
 for n_, i in enumerate(OW_I):
     ss, pts, _ = prof[i]
     if ss[-1] < 20: continue
@@ -929,8 +929,13 @@ for n_, i in enumerate(OW_I):
             if d_ < 3 or d_ > 35: continue
             sj = PLINE[j].project(P_); pj = prof[j][1]; kj = min(len(pj) - 2, int(np.searchsorted(prof[j][0], sj, side='right')) - 1)
             u_ = pj[kj + 1] - pj[kj]; u_ = u_ / (np.linalg.norm(u_) + 1e-9)
-            if float(np.dot(t_, u_)) < -0.85: hits += 1; break
+            if float(np.dot(t_, u_)) < -0.85: hits += 1; PARTNER.setdefault(i, set()).add(j); break
     if hits >= 2: DIV.add(i)
+# (Nov 30, Mazen's flag on Boulevard du Quartier: one half had no edge lines at all) a half was missed when its own
+# sample points didn't all find the other half (a short piece, a bend); the other half had found it. Partners count too
+for i in list(DIV):
+    for j in PARTNER.get(i, ()):
+        if j not in DIV and roads[j]['ow']: DIV.add(j)
 print('divided-road halves', len(DIV), 'of', len(OW_I), 'one-way roads', flush=True)
 
 # (Nov 28, step 2: Mazen, "check the map on highways: no dividers") a concrete median barrier (jersey wall) between the two
@@ -1013,6 +1018,38 @@ except Exception as _e:                                          # (a new step-2
     print('median barriers skipped:', _e, flush=True)
 print('highway median barriers', NBAR, 'highway halves checked', sum(1 for i in DIV if roads[i]['cls'] in ('motorway', 'trunk')), flush=True)
 
+if os.environ.get('MK_DBGXY'):
+    _dx, _dz = [float(v) for v in os.environ['MK_DBGXY'].split(',')]
+    for _i, _rd in enumerate(roads):
+        if PLINE[_i] is not None and PLINE[_i].distance(Point(_dx, _dz)) < 20:
+            print('DBG road', _i, _rd['cls'], _rd['ow'], _rd['w'], 'WJ', np.round(np.atleast_1d(WJ[_i])[:3], 1), 'DIV', _i in DIV, 'dist', round(PLINE[_i].distance(Point(_dx, _dz)), 1), flush=True)
+
+
+def inner_yellow(i):
+    """the left (inner) yellow line's offset at each point of divided-road half i, or None when the halves are apart
+    (a real median: the normal edge line). Where the other half is closer than its width plus 1 m, the line goes
+    18 cm from the middle between the two halves, on this half's side"""
+    ss, pts, _ = prof[i]; n = len(pts); W_ = WJ[i] if hasattr(WJ[i], '__len__') else np.full(n, float(WJ[i]))
+    off = -np.asarray(W_, float) / 2 + 0.4; hit = False
+    d = np.gradient(pts, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9)
+    for k in range(n):
+        P_ = Point(*pts[k]); best = None
+        for m_ in OW_T.query(P_.buffer(25)):
+            j = OW_I[m_]
+            if j == i: continue
+            sj = PLINE[j].project(P_); pj = prof[j][1]; kj = min(len(pj) - 2, int(np.searchsorted(prof[j][0], sj, side='right')) - 1)
+            u_ = pj[kj + 1] - pj[kj]; u_ = u_ / (np.linalg.norm(u_) + 1e-9)
+            if float(np.dot(d[k], u_)) > -0.85: continue
+            if abs(float(np.interp(sj, prof[j][0], H[j])) - float(H[i][k])) > 1.0: continue
+            Q_ = PLINE[j].interpolate(sj); dd = P_.distance(Q_)
+            side = (Q_.x - P_.x) * -d[k][1] + (Q_.y - P_.y) * d[k][0]          # (+ = on the left)
+            if side <= 0: continue
+            wj_ = float(np.interp(sj, prof[j][0], WJ[j])) if hasattr(WJ[j], '__len__') else float(WJ[j])
+            if dd - W_[k] / 2 - wj_ / 2 < 1.0 and (best is None or dd < best): best = dd
+        if best is not None: off[k] = -(best / 2 - 0.18); hit = True
+    return off if hit else None
+
+
 for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
     cls, sub, w = rd['cls'], rd['sub'], rd['w']
     if sub in ('driveway', 'parking_aisle', 'alley') or cls in ('service', 'living_street'): continue
@@ -1020,7 +1057,14 @@ for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
     if rd['ow']:
         for k in range(1, n): dashes(pts, h, -w / 2 + k * w / n, 3, 9, 0.08, WHITE, ri)
         if cls in ('motorway', 'trunk') or sub == 'link' or n >= 3 or ri in DIV:
-            dashes(pts, h, w / 2 - 0.4, 1, 0, 0.08, WHITE, ri, edge=True); dashes(pts, h, -w / 2 + 0.4, 1, 0, 0.08, YEL, ri, edge=True)
+            dashes(pts, h, w / 2 - 0.4, 1, 0, 0.08, WHITE, ri, edge=True)
+            iy = inner_yellow(ri) if ri in DIV else None
+            if iy is None: dashes(pts, h, -w / 2 + 0.4, 1, 0, 0.08, YEL, ri, edge=True)
+            else:
+                # (Nov 30, Mazen's flag on Boulevard du Quartier: "there is a divider") two halves painted right next to each
+                # other (no grass or concrete between) showed ONE yellow line: each half's line was hidden under the other
+                # half. Now each half's yellow sits just on its own side of the middle: the double yellow, as on the road
+                dashes(pts, h, iy, 1, 0, 0.08, YEL)
     else:
         # (Nov 27 build #12, Laval: a two-way highway had no centre line) two-way highways get the double yellow too
         if cls in ('motorway', 'trunk', 'primary', 'secondary', 'tertiary') or n >= 2:
