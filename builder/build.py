@@ -454,6 +454,7 @@ def offset_strip(pts, hh, half, y0, col, lname, side_col=None):
 # ground-level road shapes are merged (clean junctions); lifted parts are ribbons
 ASPH = [58, 61, 68]
 flat_parts = {k: [] for k in ('road', 'drive')}
+GROUND_PIECES = []
 lifted_parts = []
 for rd, (ss, pts, lvl), h, wj in zip(roads, prof, H, WJ):
     up = h > 0.15
@@ -467,6 +468,8 @@ for rd, (ss, pts, lvl), h, wj in zip(roads, prof, H, WJ):
     if len(cur) > 1: runs.append(cur)
     for ix in runs:
         flat_parts['drive' if rd['sub'] in ('driveway', 'parking_aisle', 'alley') else 'road'].append(taper_poly(pts[ix], wj[ix]))
+        if rd['sub'] not in ('driveway', 'parking_aisle', 'alley') and rd['cls'] not in ('service', 'living_street', 'unknown'):
+            GROUND_PIECES.append((rd['cls'], rd['sub'], pts[ix], wj[ix]))
     # lifted pieces (with a little overlap into the ground pieces)
     i = 0
     while i < len(ss):
@@ -609,6 +612,39 @@ except Exception as _e:                                          # (a new step-2
     print('sidewalks skipped:', _e, flush=True)
 print('city sidewalks m2', NWALK[0], 'islands m2', NWALK[1], flush=True)
 flat_poly(sw_u, 0.12, [168, 168, 162], 'walk')
+
+# (Nov 30, week plan, v2 vs v3 at 300 spots) v2 has (1) a light grey curb strip along the edge of every road at street
+# level, highways too, and (2) a 2 m sidewalk on both sides of streets (main roads and residential streets, not highways,
+# ramps or bridges) wherever there is no real one; v3 had grass right up to the asphalt outside the city's data.
+# Both now as in v2. The sidewalks stop short of other roads (never across a crossing street) and skip real ones.
+NCURB = NGWALK = 0
+try:
+    WALKCLS = ('primary', 'secondary', 'tertiary', 'residential', 'unclassified')
+    curbs = []; gw = []
+    for cls_, sub_, P_, W_ in GROUND_PIECES:
+        if len(P_) < 2: continue
+        L_ = LineString(P_)
+        if L_.length < 1: continue
+        hw_ = float(np.median(W_)) / 2
+        curbs.append(L_.buffer(hw_ + 0.3, cap_style='flat', quad_segs=2))
+        if cls_ in WALKCLS and sub_ != 'link' and L_.length > 12:
+            gw.append(L_.buffer(hw_ + 2.3, cap_style='flat', quad_segs=2).difference(L_.buffer(hw_ + 0.3, cap_style='flat', quad_segs=2)))
+    near_roads = road_u.buffer(1.0)
+    cu = unary_union(curbs).difference(road_u).buffer(0) if curbs else Polygon()
+    if gw:
+        g_ = unary_union(gw).difference(near_roads).difference(drive_u.buffer(0.5))
+        if CWALK is not None and not CWALK.is_empty: g_ = g_.difference(CWALK.buffer(2.5))
+        if not sw_u.is_empty: g_ = g_.difference(sw_u.buffer(2.0))
+        if lifted_parts: g_ = g_.difference(unary_union(lifted_parts).buffer(1))
+        g_ = g_.buffer(-0.05).buffer(0.05)
+        g_ = unary_union([q for q in (g_.geoms if hasattr(g_, 'geoms') else [g_]) if q.area > 6]) if not g_.is_empty else g_
+        if not g_.is_empty:
+            flat_poly(g_, CURB_Y1, [198, 198, 192], 'walk'); curb_faces(g_.simplify(0.1), [232, 232, 228], 'walk'); NGWALK = round(g_.area)
+        cu = cu.difference(g_) if not g_.is_empty else cu
+    if not cu.is_empty: flat_poly(cu, 0.065, [154, 158, 163], 'road'); NCURB = round(cu.area)
+except Exception as _e:
+    print('curbs and sidewalks (v2 style) skipped:', _e, flush=True)
+print('curb strips m2', NCURB, 'sidewalks (v2 style) m2', NGWALK, flush=True)
 
 # (step 2) bike paths and footpaths: light strips on the ground, and on their own deck where they cross on a bridge
 # (the Champlain Bridge's multi-use path from Nuns' Island to Brossard is one of them)
@@ -899,10 +935,24 @@ print('divided-road halves', len(DIV), 'of', len(OW_I), 'one-way roads', flush=T
 
 # (Nov 28, step 2: Mazen, "check the map on highways: no dividers") a concrete median barrier (jersey wall) between the two
 # halves of a highway when they run close together (inner edges less than 5 m apart: no grass median), at the middle
-def barrier(P, Y):
+def barrier(P, Y, G=None):
     n = len(P)
     if n < 2: return
     d = np.gradient(P, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9); N = np.column_stack([-d[:, 1], d[:, 0]])
+    # (Nov 30, v2 vs v3: v2 shows the narrow median as light concrete between the two yellow lines; v3 left it dark)
+    # the median strip itself, light concrete, filling the gap between the two halves' edges (at least 1 m)
+    if G is not None:
+        for k0 in range(0, n - 1, 60):
+            k1 = min(n, k0 + 61); tk = tile_of(*P[k0])
+            if not owned(tk): continue
+            pts_ = []; I = []
+            for k in range(k0, k1):
+                hw_ = max(0.5, float(G[k]) / 2 + 0.05)
+                for o in (-hw_, hw_):
+                    q = P[k] + N[k] * o; pts_ += [float(q[0]), float(Y[k] + 0.065), float(q[1])]
+            for j in range(k1 - k0 - 1):
+                a, b = 2 * j, 2 * (j + 1); I += [a, a + 1, b + 1, a, b + 1, b]
+            layer(tk, 'road').add(pts_, [188, 188, 183] * (2 * (k1 - k0)), I)
     for k0 in range(0, n - 1, 60):
         k1 = min(n, k0 + 61); tk = tile_of(*P[k0])
         if not owned(tk): continue
@@ -926,13 +976,13 @@ try:
     for i in DIV:
         rd = roads[i]
         if rd['cls'] not in ('motorway', 'trunk') or rd['sub'] == 'link': continue
-        ss, pts, _ = prof[i]; run_P = []; run_Y = []
+        ss, pts, _ = prof[i]; run_P = []; run_Y = []; run_G = []
         def _flush():
             global NBAR
             if len(run_P) >= 4:
-                barrier(np.array(run_P), np.array(run_Y)); NBAR += 1
+                barrier(np.array(run_P), np.array(run_Y), np.array(run_G)); NBAR += 1
                 if NBAR <= 5: print('audit: median barrier %d m at %.5f,%.5f' % (4 * len(run_P), LAT0 - run_P[0][1] / KY, run_P[0][0] / KX + LON0), flush=True)
-            run_P.clear(); run_Y.clear()
+            run_P.clear(); run_Y.clear(); run_G.clear()
         for s_ in np.arange(2.0, ss[-1] - 2.0, 4.0):
             P_ = PLINE[i].interpolate(s_); k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
             t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); hi = float(np.interp(s_, ss, H[i])); wi = float(np.interp(s_, ss, WJ[i])) if hasattr(WJ[i], '__len__') else float(WJ[i])
@@ -956,7 +1006,7 @@ try:
                 # across to the other half (not diagonally at a road's end), and a jump of more than 6 m starts a new wall
                 if abs(float(np.dot(v, t_))) > 0.3: _flush(); continue
                 if run_P and float(np.hypot(*(c - run_P[-1]))) > 6.0: _flush()
-                run_P.append(c); run_Y.append((hi + hj) / 2)
+                run_P.append(c); run_Y.append((hi + hj) / 2); run_G.append(max(gap, 0))
             else: _flush()
         _flush()
 except Exception as _e:                                          # (a new step-2 piece never breaks a build)
