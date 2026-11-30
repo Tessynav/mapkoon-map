@@ -182,6 +182,42 @@ def osm_way(r):
     return OSMW.get(best) if best else None
 
 
+def osm_parts(r):
+    """the parts of a road by OpenStreetMap way: [(from, to, way id)] as fractions of its length; one part when it comes
+    from one way (or the parts can't be read)"""
+    P = []
+    for s_ in r.get('sources') or []:
+        m = _re.match(r'w(\d+)@', str(s_.get('record_id') or ''))
+        if not m or s_.get('property'): continue
+        bt = s_.get('between')
+        if not bt: return [(0.0, 1.0, m.group(1))]
+        P.append((float(bt[0]), float(bt[1]), m.group(1)))
+    if not P: return [(0.0, 1.0, osm_id(r))]
+    P.sort()
+    out = []
+    for a, b, wid in P:
+        if out and (out[-1][2] == wid or (b - a) * r['g'].length < 3):          # (same way again, or a sliver: joins the last part)
+            out[-1] = (out[-1][0], max(out[-1][1], b), out[-1][2]); continue
+        out.append((a, b, wid))
+    if len(out) == 1: return [(0.0, 1.0, out[0][2])]
+    out[0] = (0.0, out[0][1], out[0][2]); out[-1] = (out[-1][0], 1.0, out[-1][2])
+    return [(out[i][0], out[i + 1][0] if i + 1 < len(out) else 1.0, out[i][2]) for i in range(len(out))]
+
+
+def sub_rules(rules, a, b):
+    """rules with 'between' (levels, flags) for the part [a, b] of a road, re-measured on the part"""
+    if a <= 0 and b >= 1: return rules
+    out = []
+    for ru in rules or []:
+        bt = ru.get('between')
+        if not bt: out.append(ru); continue
+        x0, x1 = max(bt[0], a), min(bt[1], b)
+        if x1 <= x0: continue
+        q = dict(ru); q['between'] = [(x0 - a) / (b - a), (x1 - a) / (b - a)]; out.append(q)
+    return out
+
+
+NSPLIT = [0]
 roads = []
 nosm = 0
 for r in seg:
@@ -191,14 +227,24 @@ for r in seg:
     acc = jl(r.get('access_restrictions')) or []
     ow = any(a.get('access_type') == 'denied' and (a.get('when') or {}).get('heading') == 'backward' and not (a.get('when') or {}).get('mode') for a in acc)
     lv = jl(r.get('level_rules')) or []; fl = jl(r.get('road_flags')) or []
-    o = osm_way(r); ln = lf = lb = 0
-    if o and 'ln' not in o: o = None                   # (a crosswalk record, not a road)
-    if o:
-        nosm += 1; ln = o.get('ln') or 0; lf = o.get('lf') or 0; lb = o.get('lb') or 0
-        if 2 < (o.get('wd') or 0) < 40: w = o['wd']
-    roads.append(dict(g=r['g'], cls=r['class'], sub=sub, w=w, ow=ow, lv=lv, fl=fl, id=r['id'], nm=(r.get('names') or {}).get('primary'),
-                      ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=osm_id(r) is not None, lm=(o or {}).get('lm', 1), bk=(o or {}).get('bk', ''), tl=(o or {}).get('tl', '')))
-print('roads', len(roads), 'with OpenStreetMap lanes/width', nosm)
+    w0_ = w
+    # (Nov 30, week plan: v3 had 3 lanes on the A-15 south where OpenStreetMap says 2) one Overture road is often made of
+    # several OpenStreetMap ways (26% of roads in a test area), each with its own lanes, width, turn lanes and bike
+    # lanes over a part of it ('between'). Only one way was read and applied to the whole road. Now the road is cut at
+    # those parts and each part gets its own way's details
+    for k_, (a_, b_, wid_) in enumerate(osm_parts(r)):
+        g_ = r['g'] if (a_ <= 0 and b_ >= 1) else substring(r['g'], a_, b_, normalized=True)
+        if g_.geom_type != 'LineString' or g_.length < 0.5: continue
+        o = OSMW.get(wid_) if wid_ else None; ln = lf = lb = 0; w = w0_
+        if o and 'ln' not in o: o = None                   # (a crosswalk record, not a road)
+        if o:
+            nosm += 1; ln = o.get('ln') or 0; lf = o.get('lf') or 0; lb = o.get('lb') or 0
+            if 2 < (o.get('wd') or 0) < 40: w = o['wd']
+        roads.append(dict(g=g_, cls=r['class'], sub=sub, w=w, ow=ow, lv=sub_rules(lv, a_, b_), fl=sub_rules(fl, a_, b_), id=r['id'] if k_ == 0 else '%s~%d' % (r['id'], k_),
+                          nm=(r.get('names') or {}).get('primary'), ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=wid_ is not None,
+                          lm=(o or {}).get('lm', 1), bk=(o or {}).get('bk', ''), tl=(o or {}).get('tl', '')))
+        if k_: NSPLIT[0] += 1
+print('roads', len(roads), 'with OpenStreetMap lanes/width', nosm, '| extra parts from roads made of several OpenStreetMap ways', NSPLIT[0])
 # (Nov 27) real widths: measured across the City of Montréal's curb outlines where it has the street (city.py)
 try:
     import city as _city
