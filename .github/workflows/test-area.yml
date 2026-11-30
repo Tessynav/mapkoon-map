@@ -43,7 +43,7 @@ jobs:
       - name: Keep them on the test-tiles branch
         run: |
           set -e
-          mkdir out && mv before after out/ && cd out
+          mkdir out && mv before after out/ && cp -r data out/data && cd out
           echo "${{ inputs.lat }},${{ inputs.lon }} $TL" > AREA.txt
           git init -q -b test-tiles
           git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"

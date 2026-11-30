@@ -185,6 +185,7 @@ def osm_way(r):
 def osm_parts(r):
     """the parts of a road by OpenStreetMap way: [(from, to, way id)] as fractions of its length; one part when it comes
     from one way (or the parts can't be read)"""
+    if os.environ.get('MAPKOON_NO_OSMSPLIT'): return [(0.0, 1.0, osm_id(r))]      # (test switch: the old way)
     P = []
     for s_ in r.get('sources') or []:
         m = _re.match(r'w(\d+)@', str(s_.get('record_id') or ''))
