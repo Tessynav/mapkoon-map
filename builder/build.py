@@ -339,7 +339,13 @@ def cont(i, k):
 def joint_w(i, k):
     c = cont(i, k)
     if c is None: return roads[i]['w']
-    j, kj = c; cc = cont(j, kj)
+    j, kj = c
+    # (Nov 30, week plan: at a ramp joining a highway the ramp "carried on" into the highway, so both widened toward each
+    # other's width: a 15 m block wider than the road on both sides. A ramp and a highway never take each other's width)
+    if (roads[i]['sub'] == 'link') != (roads[j]['sub'] == 'link'): return roads[i]['w']
+    if roads[i]['sub'] != 'link' and abs(roads[i]['w'] - roads[j]['w']) >= 1.5 and roads[i]['cls'] in ('motorway', 'trunk', 'primary') and roads[i]['ow'] and straightness(i, j) >= 0.97 and any(roads[m]['sub'] == 'link' for m in END_AT[ENDS[i][k]] if m not in (i, j)):
+        return roads[i]['w']                                   # (a lane added/dropped where a ramp joins: see RAMPSIDE)
+    cc = cont(j, kj)
     return (roads[j]['w'] + roads[cc[0]]['w']) / 2 if cc is not None else roads[j]['w']
 
 
@@ -352,13 +358,53 @@ for i, (rd, (ss, pts, lvl)) in enumerate(zip(roads, prof)):
     WJ.append(v)
 print('road pieces with a tapered width', sum(1 for v, rd in zip(WJ, roads) if np.ptp(v) > 0.05), flush=True)
 
+# (Nov 30, week plan, Mazen + Codriver's picture: "merging between 3 lanes and 2 lanes feels not right") where a highway
+# gets a lane more (or less) at the point where a ramp joins (or leaves), the data keeps one centre line, so the road
+# stepped out on BOTH sides. On the real road the far side runs straight and the lane is added on the ramp's side.
+# The wider piece is shifted toward the ramp by half the width difference at that point (easing back over up to
+# 200 m), both pieces keep their own widths there and meet with square ends: the far edge runs straight and the
+# extra lane starts where the ramp comes in
+NSHIFT = 0; FLATEND = set()
+try:
+    for i, rd in enumerate(roads):
+        if rd['cls'] not in ('motorway', 'trunk', 'primary') or rd['sub'] == 'link' or not rd['ow']: continue
+        ss, pts, lvl = prof[i]
+        if len(ss) < 3: continue
+        for k in (0, 1):
+            c = cont(i, k)
+            if c is None: continue
+            j, kj = c
+            dw = rd['w'] - roads[j]['w']
+            if dw < 1.5 or roads[j]['sub'] == 'link' or straightness(i, j) < 0.97: continue
+            key = ENDS[i][k]
+            lk = [m for m in END_AT[key] if m not in (i, j) and roads[m]['sub'] == 'link']
+            if not lk: continue
+            m = lk[0]; pm = prof[m][1]; q = pm[min(len(pm) - 1, 5)] if ENDS[m][0] == key else pm[max(0, len(pm) - 6)]
+            d = np.gradient(pts, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9); nrm = np.column_stack([-d[:, 1], d[:, 0]])
+            e = 0 if k == 0 else len(pts) - 1
+            side = 1.0 if float(np.dot(q - pts[e], nrm[e])) > 0 else -1.0
+            L = ss[-1]; dist = ss if k == 0 else (L - ss); OPEN = min(80.0, L * 0.4); BACK = min(200.0, max(1.0, L - OPEN))
+            # the extra lane opens over ~80 m (width from the narrow road's to its own), the far edge straight;
+            # then the road eases back onto its own centre line over up to 200 m
+            wv = roads[j]['w'] + dw * np.clip(dist / OPEN, 0, 1)
+            sh = np.where(dist <= OPEN, (wv - roads[j]['w']) / 2, (dw / 2) * np.clip(1 - (dist - OPEN) / BACK, 0, 1)) * side
+            pts += nrm * sh[:, None]
+            WJ[i] = np.where(dist <= OPEN, wv, WJ[i])
+            FLATEND.add((i, k)); FLATEND.add((j, kj))
+            NSHIFT += 1
+            if NSHIFT <= 5: print('audit: lane added/dropped on the ramp side at %.5f,%.5f (%.1f m)' % (LAT0 - pts[e][1] / KY, pts[e][0] / KX + LON0, dw), flush=True)
+except Exception as _e:
+    print('ramp-side lanes skipped:', _e, flush=True)
+print('highway pieces widened on the ramp side', NSHIFT, flush=True)
 
-def taper_poly(pts, wj):
-    """a road's ground shape with its width changing along it (round ends, like the plain buffer)"""
-    if np.ptp(wj) <= 0.05: return LineString(pts).buffer(float(wj[0]) / 2, cap_style='round', join_style='round', quad_segs=3)
+
+def taper_poly(pts, wj, flat0=False, flat1=False):
+    """a road's ground shape with its width changing along it (round ends, like the plain buffer; square where a lane is
+    added at a ramp: RAMPSIDE)"""
+    if np.ptp(wj) <= 0.05 and not (flat0 or flat1): return LineString(pts).buffer(float(wj[0]) / 2, cap_style='round', join_style='round', quad_segs=3)
     d = np.gradient(pts, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9); nrm = np.column_stack([-d[:, 1], d[:, 0]])
     hw = (wj / 2)[:, None]; A = pts + nrm * hw; B = pts - nrm * hw
-    parts = [Polygon(np.vstack([A, B[::-1]])).buffer(0), Point(pts[0]).buffer(float(wj[0]) / 2, quad_segs=3), Point(pts[-1]).buffer(float(wj[-1]) / 2, quad_segs=3)]
+    parts = [Polygon(np.vstack([A, B[::-1]])).buffer(0)] + ([] if flat0 else [Point(pts[0]).buffer(float(wj[0]) / 2, quad_segs=3)]) + ([] if flat1 else [Point(pts[-1]).buffer(float(wj[-1]) / 2, quad_segs=3)])
     # (each segment as its own quad too, so a tight bend can't fold the outline)
     for k in range(len(pts) - 1):
         parts.append(Polygon([A[k], A[k + 1], B[k + 1], B[k]]).buffer(0))
@@ -456,7 +502,7 @@ ASPH = [58, 61, 68]
 flat_parts = {k: [] for k in ('road', 'drive')}
 GROUND_PIECES = []
 lifted_parts = []
-for rd, (ss, pts, lvl), h, wj in zip(roads, prof, H, WJ):
+for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
     up = h > 0.15
     # ground pieces
     runs = []; cur = []
@@ -467,7 +513,7 @@ for rd, (ss, pts, lvl), h, wj in zip(roads, prof, H, WJ):
             cur = []
     if len(cur) > 1: runs.append(cur)
     for ix in runs:
-        flat_parts['drive' if rd['sub'] in ('driveway', 'parking_aisle', 'alley') else 'road'].append(taper_poly(pts[ix], wj[ix]))
+        flat_parts['drive' if rd['sub'] in ('driveway', 'parking_aisle', 'alley') else 'road'].append(taper_poly(pts[ix], wj[ix], ix[0] == 0 and (_ri, 0) in FLATEND, ix[-1] == len(ss) - 1 and (_ri, 1) in FLATEND))
         if rd['sub'] not in ('driveway', 'parking_aisle', 'alley') and rd['cls'] not in ('service', 'living_street', 'unknown'):
             GROUND_PIECES.append((rd['cls'], rd['sub'], pts[ix], wj[ix]))
     # lifted pieces (with a little overlap into the ground pieces)
@@ -627,9 +673,10 @@ try:
         if len(P_) < 2: continue
         L_ = LineString(P_)
         if L_.length < 1: continue
-        hw_ = float(np.median(W_)) / 2
-        k_ = len(rpolys); rpolys.append(L_.buffer(hw_ + 1.0, cap_style='flat', quad_segs=2))
-        curbs.append(L_.buffer(hw_ + 0.3, cap_style='flat', quad_segs=2))
+        hw_ = float(np.median(W_)) / 2; W_ = np.asarray(W_, float)
+        # (the road's own width at each point: with one width a tapered road had curb bars sticking out beside it)
+        k_ = len(rpolys); rpolys.append(taper_poly(P_, W_ + 2.0))
+        curbs.append(taper_poly(P_, W_ + 0.6))
         if cls_ in WALKCLS and sub_ != 'link' and L_.length > 12:
             rings.append((k_, L_.buffer(hw_ + 2.3, cap_style='flat', quad_segs=2).difference(curbs[-1])))
     RT = STRtree(rpolys) if rpolys else None
@@ -1034,7 +1081,7 @@ if os.environ.get('MK_DBGXY'):
     _dx, _dz = [float(v) for v in os.environ['MK_DBGXY'].split(',')]
     for _i, _rd in enumerate(roads):
         if PLINE[_i] is not None and PLINE[_i].distance(Point(_dx, _dz)) < 20:
-            print('DBG road', _i, _rd['cls'], _rd['ow'], _rd['w'], 'WJ', np.round(np.atleast_1d(WJ[_i])[:3], 1), 'DIV', _i in DIV, 'dist', round(PLINE[_i].distance(Point(_dx, _dz)), 1), flush=True)
+            print('DBG road', _i, _rd['cls'], _rd['sub'], 'ow', _rd['ow'], 'w', _rd['w'], 'ln', _rd.get('ln'), 'L %.0f' % prof[_i][0][-1], 'WJ %.1f..%.1f' % (np.min(WJ[_i]), np.max(WJ[_i])), 'DIV', _i in DIV, 'dist', round(PLINE[_i].distance(Point(_dx, _dz)), 1), 'ends', [tuple(np.round(prof[_i][1][k], 0)) for k in (0, -1)], 'id', _rd['id'][-12:], flush=True)
 
 
 def inner_yellow(i):
