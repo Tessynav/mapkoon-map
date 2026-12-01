@@ -33,5 +33,5 @@ jobs:
           cp plan/city.json.gz data/ 2>/dev/null || true
           cp plan/citybld.json.gz data/ 2>/dev/null || true
           cp plan/citytrees.json.gz data/ 2>/dev/null || true
-          python builder/build.py data out --tiles="$T" --heights h | tee build.log | grep -iE "check|wall" || true
+          python builder/build.py data out --tiles="$T" --heights h | tee build.log | grep -iE "check|wall|champlain|raised to meet" || true
           cat out/checks.json 2>/dev/null || ls out
