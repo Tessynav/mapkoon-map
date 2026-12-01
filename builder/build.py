@@ -561,7 +561,8 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
 # (step 2) railways: the REM and train tracks, with a ballast bed and two rails; lifted on their own deck (viaducts, the
 # Champlain Bridge) by their levels; the REM gets its overhead-line poles. Subways and tunnel parts are not drawn.
 STEEL = [92, 94, 100]; BALLAST = [118, 112, 104]
-rails = []; nrail = 0
+_NORAILFIX = bool(os.environ.get('MAPKOON_NO_RAILFIX'))   # test switch: the old rail heights
+rails = []; nrail = 0; RSEG = []
 for r in seg:
     if r['subtype'] != 'rail' or r['class'] == 'subway' or r['g'].geom_type != 'LineString': continue
     fl = jl(r.get('rail_flags')) or []
@@ -576,8 +577,14 @@ for r in seg:
             bt = f.get('between') or [0, 1]; skip |= (ss >= bt[0] * L_ - 0.01) & (ss <= bt[1] * L_ + 0.01)
     skip |= lvl < 0
     tgt = np.clip(lvl, 0, None) * LH
+    # (Dec 1, REM along the A-10: many short bridges with short ground gaps made the track go down and up like a saw)
+    # a train can't do that: ground gaps shorter than 400 m between raised parts stay raised, and slopes are 4 %
+    up = np.where(tgt > 0)[0] if not _NORAILFIX else []
+    for q in range(len(up) - 1):
+        a_, b_ = up[q], up[q + 1]
+        if b_ - a_ > 1 and ss[b_] - ss[a_] < 400 and not skip[a_:b_].any(): tgt[a_:b_] = np.minimum(tgt[a_], tgt[b_])
     src = [(s_, t_) for s_, t_ in zip(ss, tgt) if t_ > 0]
-    hh = np.array([max([t_ - abs(s_ - s2) / RAMP * LH for s2, t_ in src] + [0]) for s_ in ss])
+    hh = np.array([max([t_ - abs(s_ - s2) * (LH / RAMP if _NORAILFIX else 0.04) for s2, t_ in src] + [0]) for s_ in ss])
     nm = (r.get('names') or {}).get('primary')
     if nm == 'REM' or landmarks.on_champlain(nm, pts):
         # (a REM line is one long piece: check each point, not the middle of the piece)
@@ -586,6 +593,50 @@ for r in seg:
             t_ = landmarks.ch_height(x)
             if t_ is not None and hh[i] > 0.15 and bx0 < x < bx1 and bz0 < z < bz1:
                 hh[i] = landmarks.ch_down(x) if x >= landmarks.CH_X2 else max(hh[i], t_)
+    RSEG.append((r, pts, hh, skip, nm))
+# (Dec 1, his photo of the REM along the A-10: the viaduct jumped up and down in steps of several metres and the two
+# tracks sat at different heights; each piece of track got its height on its own, so a bridge piece ending at 6.5 m met
+# a ground piece starting at 0) touching track pieces share the highest end height, and the lower one slopes away
+# gently (4 %), repeated so it carries along short pieces
+RGRADE = 0.04; NRAILFIX = 0
+for _pass in range(0 if _NORAILFIX else 4):
+    EH = {}
+    for r, pts, hh, skip, nm in RSEG:
+        for k in (0, -1):
+            if skip[k]: continue
+            key = (round(pts[k][0]), round(pts[k][1])); EH[key] = max(EH.get(key, 0.0), float(hh[k]))
+    for r, pts, hh, skip, nm in RSEG:
+        seglen = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+        e0 = EH.get((round(pts[0][0]), round(pts[0][1])), 0.0); e1 = EH.get((round(pts[-1][0]), round(pts[-1][1])), 0.0)
+        if seglen[-1] < 400 and min(e0, e1) > 0.3 and not skip.any():   # a short ground piece between two raised ones
+            new = np.maximum(hh, min(e0, e1)); NRAILFIX += int(np.sum(new > hh + 0.05)); hh[:] = new
+        for k in (0, -1):
+            e = EH.get((round(pts[k][0]), round(pts[k][1])), 0.0)
+            if e > hh[k] + 0.05:
+                dist = seglen if k == 0 else seglen[-1] - seglen
+                new = np.maximum(hh, e - dist * RGRADE)
+                NRAILFIX += int(np.sum(new > hh + 0.05)); hh[:] = new
+# side-by-side tracks (the two REM tracks are separate pieces with their bridges at slightly different places) take
+# the same height: each point takes the highest of the other tracks' points within 7 m
+_GR = defaultdict(list)
+for _si, (r, pts, hh, skip, nm) in enumerate(RSEG):
+    for _k in range(len(pts)): _GR[(int(pts[_k][0] // 7), int(pts[_k][1] // 7))].append((_si, _k))
+_NEWH = [hh.copy() for r, pts, hh, skip, nm in RSEG]
+for _si, (r, pts, hh, skip, nm) in enumerate(RSEG):
+    for _k in range(len(pts)):
+        gx, gz = int(pts[_k][0] // 7), int(pts[_k][1] // 7)
+        for ddx in (-1, 0, 1):
+            for ddz in (-1, 0, 1):
+                for _sj, _kj in _GR.get((gx + ddx, gz + ddz), ()):
+                    if _sj == _si or RSEG[_sj][3][_kj]: continue
+                    q = RSEG[_sj][1][_kj]
+                    if (q[0] - pts[_k][0]) ** 2 + (q[1] - pts[_k][1]) ** 2 < 49 and RSEG[_sj][2][_kj] > _NEWH[_si][_k] + 0.05:
+                        _NEWH[_si][_k] = RSEG[_sj][2][_kj]; NRAILFIX += 1
+if not _NORAILFIX:
+    for (r, pts, hh, skip, nm), nh in zip(RSEG, _NEWH): hh[:] = nh
+print('rail points lifted to meet the next piece', NRAILFIX, flush=True)
+for r, pts, hh, skip, nm in RSEG:
+    n_ = len(pts)
     electric = r['class'] == 'light_rail' or nm == 'REM'
     i = 0
     while i < n_:
