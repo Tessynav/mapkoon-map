@@ -156,7 +156,8 @@ water_u = merged([r['g'] for r in wa if r['class'] != 'swimming_pool'])
 flat_poly(water_u, 0.01, [40, 120, 190], 'water')
 pools = merged([r['g'] for r in wa if r['class'] == 'swimming_pool' and r['g'].geom_type == 'Polygon'])
 flat_poly(pools, 0.05, [90, 190, 230], 'water')
-flat_poly(merged([r['g'] for r in inf if r['class'] == 'parking']), 0.04, [96, 98, 104], 'paved')
+PARKU = merged([r['g'] for r in inf if r['class'] == 'parking'])
+flat_poly(PARKU, 0.04, [96, 98, 104], 'paved')
 
 print('ground done', flush=True)
 # ---------------------------------------------------------------- roads
@@ -705,6 +706,31 @@ try:
 except Exception as _e:
     print('curbs and sidewalks (v2 style) skipped:', _e, flush=True)
 print('curb strips m2', NCURB, 'sidewalks (v2 style) m2', NGWALK, flush=True)
+
+# (Nov 30, week plan, v2 vs v3 + Mazen's two pictures: v2 draws the parking spaces, v3 left the lots blank) painted
+# spaces along each parking aisle inside a parking lot: a white line every 2.7 m on both sides, 5 m long, kept inside
+# the lot and off every road
+NSTALL = 0
+try:
+    if PARKU is not None and not PARKU.is_empty:
+        _pk = prep(PARKU); lines_ = []
+        for rd, (ss, pts, lvl) in zip(roads, prof):
+            if rd['sub'] != 'parking_aisle' or ss[-1] < 8: continue
+            if not _pk.intersects(LineString(pts)): continue
+            hw_ = rd['w'] / 2
+            for s_ in np.arange(2.0, ss[-1] - 2.0, 2.7):
+                k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
+                t_ = pts[k_ + 1] - pts[k_]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); nrm = np.array([-t_[1], t_[0]])
+                c = np.array([np.interp(s_, ss, pts[:, 0]), np.interp(s_, ss, pts[:, 1])])
+                for sd in (1, -1):
+                    a_ = c + nrm * sd * (hw_ + 0.2); b_ = c + nrm * sd * (hw_ + 5.0)
+                    lines_.append(LineString([a_, b_]).buffer(0.06, cap_style='flat'))
+        if lines_:
+            st = unary_union(lines_).intersection(PARKU.buffer(-0.5)).difference(road_u.buffer(0.3)).difference(drive_u.buffer(0.3))
+            if not st.is_empty: flat_poly(st, 0.05, [214, 214, 208], 'paint'); NSTALL = len(lines_)
+except Exception as _e:
+    print('parking spaces skipped:', _e, flush=True)
+print('parking space lines', NSTALL, flush=True)
 
 # (step 2) bike paths and footpaths: light strips on the ground, and on their own deck where they cross on a bridge
 # (the Champlain Bridge's multi-use path from Nuns' Island to Brossard is one of them)
