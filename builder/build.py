@@ -257,6 +257,17 @@ try:
     del _cu
 except Exception as _e:
     print('city widths skipped:', _e, flush=True)
+# (Dec 1, replay of the Nov 30 drive: on the Champlain Bridge OpenStreetMap has 5 lanes but the City's outline gave
+# 12.9 m, so 5 lanes were squeezed into 2.6 m each and the car drove on the edge line) a measured width never makes a
+# road narrower than its mapped lanes need (3.3 m a lane on highways, 2.9 m elsewhere)
+NWIDE = 0
+_LANEFIT = not os.environ.get('MAPKOON_NO_LANEFIT')
+for rd in roads:
+    ln = rd.get('ln') or 0
+    if not ln or not rd.get('osm') or rd['sub'] in ('driveway', 'parking_aisle', 'alley'): continue
+    need = ln * (3.3 if rd['cls'] in ('motorway', 'trunk') else 2.9)
+    if _LANEFIT and rd['w'] < need - 0.3: rd['w'] = round(need, 1); NWIDE += 1
+print('roads widened to fit their mapped lanes', NWIDE, flush=True)
 
 STEP = 4.0; RAMP = 90.0; LH = 6.5   # sampling (m), ramp length (m), height per level (m)
 
