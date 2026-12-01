@@ -40,13 +40,19 @@ def on_champlain(name, pts):
 def apply_heights(roads, prof, H):
     """raise the Champlain Bridge's decks to the real profile (only where the data already has them lifted)"""
     n = 0
+    # (Dec 1: roads are now cut into one piece per OpenStreetMap way, "id~1", "id~2"... The landing point must be found
+    # over the whole original road, or touching pieces got different heights: a 13 m wall on the Brossard side)
+    land = {}
+    for rd, (ss, pts, lvl), h in zip(roads, prof, H):
+        if not on_champlain(rd.get('nm'), pts): continue
+        base = str(rd.get('id', '')).split('~')[0]
+        for k in (0, -1):
+            if h[k] < 0.3 and pts[k][0] > CH_X2 + 300: land[base] = max(land.get(base, -1e9), float(pts[k][0]))
     for rd, (ss, pts, lvl), h in zip(roads, prof, H):
         if not on_champlain(rd.get('nm'), pts): continue
         # (Nov 26 17:06 drive: on the Brossard side the deck went from the ground to 13 m in under 200 m, then on up to
-        # 34 m) one smooth descent from the top over the Seaway down to where this piece lands in Brossard
-        xe = None
-        for k in (0, -1):
-            if h[k] < 0.3 and pts[k][0] > CH_X2 + 300: xe = pts[k][0]
+        # 34 m) one smooth descent from the top over the Seaway down to where this road lands in Brossard
+        xe = land.get(str(rd.get('id', '')).split('~')[0])
         for i, (x, z) in enumerate(pts):
             if xe is not None and x >= CH_X2:
                 u = min(1.0, max(0.0, (x - CH_X2) / max(1.0, xe - CH_X2))); h[i] = CH_TOP * (1 - u * u * (3 - 2 * u)); n += 1

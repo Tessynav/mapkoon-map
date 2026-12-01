@@ -298,6 +298,23 @@ for rd, (ss, pts, lvl) in zip(roads, prof):
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import landmarks
 print('champlain deck points raised', landmarks.apply_heights(roads, prof, H))
+# (Dec 1: the full build stopped on one "wall at junction" on the Champlain Bridge: the bridge is now cut into one piece
+# per OpenStreetMap way, and the bridge's own height rule gave two touching pieces different heights where they meet)
+# every place where road ends meet gets one height: the highest, and a lower piece rises to it gently (over up to 90 m)
+from collections import defaultdict as _dd
+_EH = _dd(float)
+for (ss, pts, lvl), h in zip(prof, H):
+    for k in (0, -1):
+        key = (round(pts[k][0], 1), round(pts[k][1], 1)); _EH[key] = max(_EH[key], float(h[k]))
+NSEAL = 0
+for (ss, pts, lvl), h in zip(prof, H):
+    L = ss[-1]
+    for k in (0, -1):
+        d = _EH[(round(pts[k][0], 1), round(pts[k][1], 1))] - float(h[k])
+        if d > 0.05:
+            dist = ss if k == 0 else (L - ss); blend = max(1.0, min(90.0, L))
+            h += d * np.clip(1 - dist / blend, 0, 1); NSEAL += 1
+print('road ends raised to meet their neighbours', NSEAL, flush=True)
 # (Nov 26: "why is the road wide in front and thin behind? v2 didn't have this") where a road piece carries on into the
 # next and their widths differ (a lane added or dropped), both meet at the same width and taper over up to 60 m, so
 # the edges and lane lines flow without a step: the same rule as the v2 app (widthsAlong)
