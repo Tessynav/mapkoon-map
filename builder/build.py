@@ -562,15 +562,20 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
 # Champlain Bridge) by their levels; the REM gets its overhead-line poles. Subways and tunnel parts are not drawn.
 STEEL = [92, 94, 100]; BALLAST = [118, 112, 104]
 _NORAILFIX = bool(os.environ.get('MAPKOON_NO_RAILFIX'))   # test switch: the old rail heights
-# (Dec 1, his photo on the A-10: the REM in the median climbed up through the overpass above it) the data calls the
-# track a short "bridge" where a road crosses; when a raised road (3 m or more) passes over that spot, the track stays
-# down and goes under it
+# (Dec 1, his photo on the A-10: the REM in the median climbed up beside the overpass) the data has short rail
+# "bridges" (20-76 m) along the A-10 that cross no road at all; each lifted the track 6.5 m. A short rail bridge now
+# stays on the ground unless a road on the ground actually passes under it
 from shapely.strtree import STRtree as _STR
-_RAISED = []
+_LOWR = []; _LOWR_ID = []
+for _rd, (ss_, pts_, lvl_), h_ in zip(roads, prof, H):
+    lo_ = h_ < 1.0
+    if lo_.sum() >= 2: _LOWR.append(LineString(pts_[lo_]) if lo_.all() else LineString(pts_)); _LOWR_ID.append((_rd['cls'], _rd.get('sub'), _rd.get('nm'), round(float(h_.max()), 1)))
+_RTREE = _STR(_LOWR) if _LOWR else None
+_RAISED = []   # and never up into a raised road (an overpass) crossing right above
 for (ss_, pts_, lvl_), h_ in zip(prof, H):
     up_ = h_ > 3.0
     if up_.sum() >= 2: _RAISED.append(LineString(pts_[up_]))
-_RTREE = _STR(_RAISED) if _RAISED else None
+_UTREE = _STR(_RAISED) if _RAISED else None
 NRAILUNDER = 0
 rails = []; nrail = 0; RSEG = []; RAIL_AIR = []
 for r in seg:
@@ -596,10 +601,14 @@ for r in seg:
             if ss[e_ - 1] - ss[q_] < 120:
                 seg_ = LineString(pts[max(0, q_ - 1):min(n_, e_ + 1)]) if e_ - q_ >= 1 else None
                 if seg_ is not None and seg_.length > 0:
-                    near_ = [_RAISED[k] for k in _RTREE.query(seg_.buffer(6))]
-                    if any(g_.distance(seg_) < 6 for g_ in near_):
+                    under_ = [_LOWR[k] for k in _RTREE.query(seg_)]
+                    if os.environ.get('MK_RAILDBG'):
+                        _m = pts[(q_ + e_) // 2]; _hit = [k for k in _RTREE.query(seg_) if _LOWR[k].intersects(seg_)]
+                        print('RAILDBG %.5f,%.5f len %.0f hits' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0, ss[e_ - 1] - ss[q_]), [(_LOWR_ID[k]) for k in _hit][:4])
+                    over_ = [_RAISED[k] for k in _UTREE.query(seg_.buffer(6))] if _UTREE is not None else []
+                    if not any(g_.intersects(seg_) for g_ in under_) or any(g_.distance(seg_) < 6 for g_ in over_):
                         tgt[q_:e_] = 0; NRAILUNDER += 1; _m = pts[(q_ + e_) // 2]
-                        print('audit: rail kept under a raised road at %.5f,%.5f' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0), flush=True)
+                        print('audit: short rail bridge kept on the ground (no road under it, or an overpass above) at %.5f,%.5f' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0), flush=True)
             q_ = e_
     # (Dec 1, REM along the A-10: many short bridges with short ground gaps made the track go down and up like a saw)
     # a train can't do that: ground gaps shorter than 400 m between raised parts stay raised, and slopes are 4 %
@@ -690,7 +699,7 @@ for r, pts, hh, skip, nm in RSEG:
                 Pp, Ip = landmarks.box(cx, cz, d[k][0], d[k][1], 0.14, 0.14, y, y + 6.8); layer(tk_, 'deck').add(Pp, [150, 152, 156] * 8, Ip)
                 ax, az = P_[k] + nrm[k] * 1.0
                 Pp, Ip = landmarks.box(ax, az, -nrm[k][1], nrm[k][0], 0.08, 1.4, y + 6.3, y + 6.5); layer(tk_, 'deck').add(Pp, [150, 152, 156] * 8, Ip)
-print('rail bridges kept on the ground under a raised road', NRAILUNDER, flush=True)
+print('short rail bridges over no road kept on the ground', NRAILUNDER, flush=True)
 print('rail pieces', nrail, 'track ends in the air', len(RAIL_AIR), flush=True)
 for _a in RAIL_AIR[:60]: print('audit: rail end in the air', _a)
 if rails:
