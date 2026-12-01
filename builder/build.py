@@ -562,6 +562,16 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
 # Champlain Bridge) by their levels; the REM gets its overhead-line poles. Subways and tunnel parts are not drawn.
 STEEL = [92, 94, 100]; BALLAST = [118, 112, 104]
 _NORAILFIX = bool(os.environ.get('MAPKOON_NO_RAILFIX'))   # test switch: the old rail heights
+# (Dec 1, his photo on the A-10: the REM in the median climbed up through the overpass above it) the data calls the
+# track a short "bridge" where a road crosses; when a raised road (3 m or more) passes over that spot, the track stays
+# down and goes under it
+from shapely.strtree import STRtree as _STR
+_RAISED = []
+for (ss_, pts_, lvl_), h_ in zip(prof, H):
+    up_ = h_ > 3.0
+    if up_.sum() >= 2: _RAISED.append(LineString(pts_[up_]))
+_RTREE = _STR(_RAISED) if _RAISED else None
+NRAILUNDER = 0
 rails = []; nrail = 0; RSEG = []; RAIL_AIR = []
 for r in seg:
     if r['subtype'] != 'rail' or r['class'] == 'subway' or r['g'].geom_type != 'LineString': continue
@@ -577,6 +587,20 @@ for r in seg:
             bt = f.get('between') or [0, 1]; skip |= (ss >= bt[0] * L_ - 0.01) & (ss <= bt[1] * L_ + 0.01)
     skip |= lvl < 0
     tgt = np.clip(lvl, 0, None) * LH
+    if _RTREE is not None and not _NORAILFIX and tgt.max() > 0:
+        q_ = 0
+        while q_ < n_:   # each raised range of this track
+            if tgt[q_] <= 0: q_ += 1; continue
+            e_ = q_
+            while e_ < n_ and tgt[e_] > 0: e_ += 1
+            if ss[e_ - 1] - ss[q_] < 120:
+                seg_ = LineString(pts[max(0, q_ - 1):min(n_, e_ + 1)]) if e_ - q_ >= 1 else None
+                if seg_ is not None and seg_.length > 0:
+                    near_ = [_RAISED[k] for k in _RTREE.query(seg_.buffer(6))]
+                    if any(g_.distance(seg_) < 6 for g_ in near_):
+                        tgt[q_:e_] = 0; NRAILUNDER += 1; _m = pts[(q_ + e_) // 2]
+                        print('audit: rail kept under a raised road at %.5f,%.5f' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0), flush=True)
+            q_ = e_
     # (Dec 1, REM along the A-10: many short bridges with short ground gaps made the track go down and up like a saw)
     # a train can't do that: ground gaps shorter than 400 m between raised parts stay raised, and slopes are 4 %
     up = np.where(tgt > 0)[0] if not _NORAILFIX else []
@@ -666,6 +690,7 @@ for r, pts, hh, skip, nm in RSEG:
                 Pp, Ip = landmarks.box(cx, cz, d[k][0], d[k][1], 0.14, 0.14, y, y + 6.8); layer(tk_, 'deck').add(Pp, [150, 152, 156] * 8, Ip)
                 ax, az = P_[k] + nrm[k] * 1.0
                 Pp, Ip = landmarks.box(ax, az, -nrm[k][1], nrm[k][0], 0.08, 1.4, y + 6.3, y + 6.5); layer(tk_, 'deck').add(Pp, [150, 152, 156] * 8, Ip)
+print('rail bridges kept on the ground under a raised road', NRAILUNDER, flush=True)
 print('rail pieces', nrail, 'track ends in the air', len(RAIL_AIR), flush=True)
 for _a in RAIL_AIR[:60]: print('audit: rail end in the air', _a)
 if rails:
