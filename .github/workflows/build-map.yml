@@ -177,8 +177,11 @@ jobs:
           AWS_DEFAULT_REGION: auto
         run: |
           E="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          aws configure set default.s3.max_concurrent_requests 64
-          for d in t n; do [ -d site/$d ] && aws s3 sync site/$d s3://mapkoon-map/$d --endpoint-url "$E" --content-type application/octet-stream --cache-control "public, max-age=600" --only-show-errors; done   # (same names every build: short cache so a new build shows within 10 min)
+          aws configure set default.s3.max_concurrent_requests 32
+          export AWS_RETRY_MODE=adaptive AWS_MAX_ATTEMPTS=10
+          # (Dec 1: one file got "reduce your request rate" and the whole upload stopped before index.json) up to 4 passes;
+          # sync only sends what is still different, so each pass is short
+          for d in t n; do [ -d site/$d ] || continue; for pass in 1 2 3 4; do aws s3 sync site/$d s3://mapkoon-map/$d --endpoint-url "$E" --content-type application/octet-stream --cache-control "public, max-age=600" --only-show-errors && break; echo "R2 $d pass $pass had errors, again in 20 s"; sleep 20; done; done   # (same names every build: short cache so a new build shows within 10 min)
           for f in site/*; do [ -f "$f" ] && [ "$(basename $f)" != index.json ] && aws s3 cp "$f" "s3://mapkoon-map/$(basename $f)" --endpoint-url "$E" --cache-control "public, max-age=3600" --only-show-errors; done
           aws s3 cp site/index.json s3://mapkoon-map/index.json --endpoint-url "$E" --content-type application/json --cache-control "public, max-age=300"
           curl -s -o /dev/null -w "map.mapkoon.com index.json %{http_code}\n" https://map.mapkoon.com/index.json
