@@ -562,7 +562,7 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
 # Champlain Bridge) by their levels; the REM gets its overhead-line poles. Subways and tunnel parts are not drawn.
 STEEL = [92, 94, 100]; BALLAST = [118, 112, 104]
 _NORAILFIX = bool(os.environ.get('MAPKOON_NO_RAILFIX'))   # test switch: the old rail heights
-rails = []; nrail = 0; RSEG = []
+rails = []; nrail = 0; RSEG = []; RAIL_AIR = []
 for r in seg:
     if r['subtype'] != 'rail' or r['class'] == 'subway' or r['g'].geom_type != 'LineString': continue
     fl = jl(r.get('rail_flags')) or []
@@ -646,6 +646,8 @@ for r, pts, hh, skip, nm in RSEG:
         P_, H_ = pts[i:j], hh[i:j]; i = j
         if len(P_) < 2: continue
         nrail += 1
+        for _e in (0, -1):   # a track that ends in the air (a step down to the ground or into nothing)
+            if H_[_e] > 1.0: RAIL_AIR.append((round(P_[_e][0] / KX + LON0, 5), round(-P_[_e][1] / KY + LAT0, 5), round(float(H_[_e]), 1), nm))
         if H_.max() > 0.4:
             offset_strip(P_, H_, 2.7, 0.0, BALLAST, 'road', side_col=[166, 169, 174])
             if nm == 'REM':
@@ -664,7 +666,8 @@ for r, pts, hh, skip, nm in RSEG:
                 Pp, Ip = landmarks.box(cx, cz, d[k][0], d[k][1], 0.14, 0.14, y, y + 6.8); layer(tk_, 'deck').add(Pp, [150, 152, 156] * 8, Ip)
                 ax, az = P_[k] + nrm[k] * 1.0
                 Pp, Ip = landmarks.box(ax, az, -nrm[k][1], nrm[k][0], 0.08, 1.4, y + 6.3, y + 6.5); layer(tk_, 'deck').add(Pp, [150, 152, 156] * 8, Ip)
-print('rail pieces', nrail, flush=True)
+print('rail pieces', nrail, 'track ends in the air', len(RAIL_AIR), flush=True)
+for _a in RAIL_AIR[:60]: print('audit: rail end in the air', _a)
 if rails:
     cz = landmarks.axis_at(rails, landmarks.TOWER_X); offs = []
     if cz is not None:
