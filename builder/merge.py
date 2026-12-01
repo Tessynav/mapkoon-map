@@ -21,7 +21,7 @@ json.dump(idx, open(os.path.join(site, 'index.json'), 'w'), separators=(',', ':'
 mb = sum(t[2] for t in tiles) / 1e6
 print('tiles', len(tiles), 'MB %.1f' % mb, 'net tiles', len(nets))
 # the builder's checks (walls at junctions, piers on roads, ...): any failed chunk stops the publish
-SAFETY = {'wall_at_junction', 'pier_on_road', 'too_high_road', 'lines_crossing', 'roads_without_osm_pct'}
+SAFETY = {'wall_at_junction', 'road_wall', 'pier_on_road', 'too_high_road', 'lines_crossing', 'roads_without_osm_pct'}
 bad = []; warn = []
 for f in glob.glob(os.path.join(site, 'checks', '*.json')):
     c = json.load(open(f))

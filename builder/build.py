@@ -305,10 +305,76 @@ for rd, (ss, pts, lvl) in zip(roads, prof):
     h = np.maximum(h, a + (b - a) * ss / max(L, 1e-6))
     # a road whose whole length is high keeps its deck (no dip in the middle)
     H.append(np.clip(h, 0, None))
+# (Dec 1: since roads are cut into one piece per OpenStreetMap way (Nov 30), a bridge often starts right at a cut, and its
+# ramp had to fit inside a tiny piece: the A-10 over Taschereau rose 6.5 m in 6 m, a wall, all over the map) a ramp now
+# carries on into the next piece of the same road: each joint takes the highest height reachable from either side
+_SAME = {}
+for _i, rd in enumerate(roads): _SAME[_i] = (str(rd['id']).split('~')[0], rd.get('nm'), rd['cls'])
+from collections import defaultdict
+_JT = defaultdict(list)
+for _i, (ss_, pts_, lvl_) in enumerate(prof):
+    for _k in (0, -1): _JT[(round(pts_[_k][0], 1), round(pts_[_k][1], 1))].append((_i, _k))
+NRAMPCARRY = 0
+_KR = LH / RAMP
+for _pass in range(8):
+    _changed = 0
+    for _i in range(len(H)):   # inside a piece: never steeper than a normal ramp (lower points rise to meet the slope)
+        h_ = H[_i]; ss_ = prof[_i][0]
+        if len(h_) < 2 or h_.max() < 0.5: continue
+        left = np.maximum.accumulate(h_ + ss_ * _KR) - ss_ * _KR
+        right = (np.maximum.accumulate((h_ - ss_ * _KR)[::-1]))[::-1] + ss_ * _KR
+        cone = np.maximum(left, right)
+        if np.any(cone > h_ + 0.05): _changed += 1; H[_i] = np.maximum(h_, cone)
+    for key, lst in _JT.items():
+        if len(lst) < 2: continue
+        for _i, _k in lst:
+            for _j, _kj in lst:
+                if _j == _i: continue
+                ssj = prof[_j][0]; dj = ssj if _kj == 0 else ssj[-1] - ssj
+                e = float(np.max(H[_j] - dj / RAMP * LH))   # the highest point of the next piece, sloped down to this joint
+                if e > float(H[_i][_k]) + 0.05:
+                    ss_ = prof[_i][0]; dist = ss_ if _k == 0 else ss_[-1] - ss_
+                    new_ = np.maximum(H[_i], e - dist / RAMP * LH)
+                    if np.any(new_ > H[_i] + 0.05): _changed += 1; H[_i] = new_
+    NRAMPCARRY += _changed
+    if not _changed: break
+print('road ramps carried on into the next piece', NRAMPCARRY, flush=True)
 # landmarks with their real shape (the Champlain Bridge rises over the Seaway)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import landmarks
 print('champlain deck points raised', landmarks.apply_heights(roads, prof, H))
+# (Dec 1, Taschereau over the A-10 after Panama: the data has the overpass as raised piece / short ground piece across
+# the highway / raised piece, so it was drawn as two half-bridges dropping to the ground in the middle) a short road piece
+# on the ground whose both ends meet raised pieces of the same road stays up, and those pieces stay up to meet it
+from collections import defaultdict as _dd2
+_ENDS = _dd2(list)
+if os.environ.get('MK_HDBG'):
+    _hx, _hz = [float(v) for v in os.environ['MK_HDBG'].split(',')]
+    for _i, (rd, (ss_, pts_, lvl_), h_) in enumerate(zip(roads, prof, H)):
+        if min(math.hypot(px - _hx, pz - _hz) for px, pz in pts_) < 70:
+            print('HDBG', _i, rd['id'], rd['cls'], rd.get('sub'), repr(rd.get('nm')), 'L %.0f' % ss_[-1], 'h %.1f..%.1f ends %.1f %.1f' % (h_.min(), h_.max(), h_[0], h_[-1]),
+                  'from', [round(v) for v in pts_[0]], 'to', [round(v) for v in pts_[-1]])
+for _i, ((ss_, pts_, lvl_), h_) in enumerate(zip(prof, H)):
+    for _k in (0, -1): _ENDS[(round(pts_[_k][0], 1), round(pts_[_k][1], 1))].append((_i, _k))
+NBRIDGEGAP = 0
+for _i, (rd, (ss_, pts_, lvl_), h_) in enumerate(zip(roads, prof, H)):
+    if h_.max() > 1.0 or ss_[-1] > 150 or not rd.get('nm'): continue
+    nb = []
+    for _k in (0, -1):
+        cand = [(j, kk) for j, kk in _ENDS[(round(pts_[_k][0], 1), round(pts_[_k][1], 1))]
+                if j != _i and roads[j].get('nm') == rd['nm'] and H[j].max() > 3.0]
+        nb.append(cand[0] if cand else None)
+    if None in nb: continue
+    top = min(float(H[j].max()) for j, kk in nb)
+    h_[:] = np.maximum(h_, top)
+    for j, kk in nb:   # the neighbour stays up from its peak to this end
+        hj = H[j]; pk = int(np.argmax(hj))
+        if kk == 0: hj[:pk + 1] = np.maximum(hj[:pk + 1], top)
+        else: hj[pk:] = np.maximum(hj[pk:], top)
+    NBRIDGEGAP += 1
+    _m = pts_[len(pts_) // 2]
+    print('audit: overpass kept up across a short ground piece of %s at %.5f,%.5f' % (rd['nm'], -_m[1] / KY + LAT0, _m[0] / KX + LON0), flush=True)
+print('overpass gaps closed', NBRIDGEGAP, flush=True)
 # (Dec 1: the full build stopped on one "wall at junction" on the Champlain Bridge: the bridge is now cut into one piece
 # per OpenStreetMap way, and the bridge's own height rule gave two touching pieces different heights where they meet)
 # every place where road ends meet gets one height: the highest, and a lower piece rises to it gently (over up to 90 m)
@@ -605,8 +671,8 @@ for r in seg:
                     if os.environ.get('MK_RAILDBG'):
                         _m = pts[(q_ + e_) // 2]; _hit = [k for k in _RTREE.query(seg_) if _LOWR[k].intersects(seg_)]
                         print('RAILDBG %.5f,%.5f len %.0f hits' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0, ss[e_ - 1] - ss[q_]), [(_LOWR_ID[k]) for k in _hit][:4], 'raised road dist', round(min([g_.distance(seg_) for g_ in _RAISED] + [999]), 1))
-                    over_ = [_RAISED[k] for k in _UTREE.query(seg_.buffer(20))] if _UTREE is not None else []
-                    if not any(g_.intersects(seg_) for g_ in under_) or any(g_.distance(seg_) < 20 for g_ in over_):
+                    over_ = [_RAISED[k] for k in _UTREE.query(seg_)] if _UTREE is not None else []
+                    if not any(g_.intersects(seg_) for g_ in under_) or any(g_.intersects(seg_) for g_ in over_):
                         tgt[q_:e_] = 0; NRAILUNDER += 1; _m = pts[(q_ + e_) // 2]
                         print('audit: short rail bridge kept on the ground (no road under it, or an overpass above) at %.5f,%.5f' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0), flush=True)
             q_ = e_
@@ -2055,6 +2121,18 @@ for (x, z), v in ends.items():
         print('checks: wall at junction x=%.1f z=%.1f lon=%.5f lat=%.5f' % (x, z, x / KX + LON0, -z / KY + LAT0),
               [(round(a[0], 2), a[1], a[2], a[3]) for a in v])
 chk['wall_at_junction'] = sum(1 for d in steps if d > 1.0)            # Nov 26: a bridge starting as a wall at a crosswalk
+# (Dec 1, A-10 over Taschereau: a bridge rose 6.5 m inside a 6 m piece; ends matched, so the junction check missed it)
+# a wall INSIDE a road: 2 m or more of climb at steeper than 1 in 4
+_RW = 0
+for rd, (ss, pts, lvl), h in zip(roads, prof, H):
+    if len(h) < 2 or not owned(tile_of(*pts[len(pts) // 2])): continue
+    dh = np.abs(np.diff(h)); ds = np.maximum(np.diff(ss), 1e-6)
+    steep = dh / ds > 0.25
+    if steep.any() and dh[steep].sum() >= 2.0:
+        _RW += 1; _m = pts[len(pts) // 2]
+        if os.environ.get('MK_HDBG'): print('RWDBG', rd['id'], [round(float(v), 1) for v in h], [round(float(v)) for v in ss])
+        if _RW <= 20: print('audit: road wall (steep climb inside a piece) at %.5f,%.5f %s' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0, rd.get('nm') or rd['cls']), flush=True)
+chk['road_wall'] = _RW
 chk['pier_on_road'] = 0                                               # Nov 26: piers in the middle of Autoroute 15 (placed clear of roads)
 chk['too_high_road'] = sum(1 for rd, (ss, pts, lvl), h in zip(roads, prof, H) if h.max() > 45 and owned(tile_of(*pts[0])))
 # (Nov 26: Boucherville has roads that come from TomTom, not OpenStreetMap; they can't have its lanes, so they don't count)
@@ -2112,7 +2190,7 @@ chk['buildings_typical_height_pct'] = round(100.0 * BAUD['no_height_data'] / max
 # for information: streets whose width was measured on the city's curbs (0 outside the City of Montréal)
 _st = [rd for rd in roads if normal(rd)]
 chk['streets_real_width_pct'] = round(100.0 * sum(1 for rd in _st if rd.get('wsrc')) / max(1, len(_st)), 1)
-LIMITS = {'traffic_lights_bunched': 50, 'wall_at_junction': 0, 'pier_on_road': 0, 'too_high_road': 0, 'roads_without_osm_pct': 25.0, 'lines_crossing': 0,
+LIMITS = {'traffic_lights_bunched': 50, 'wall_at_junction': 0, 'road_wall': 0, 'pier_on_road': 0, 'too_high_road': 0, 'roads_without_osm_pct': 25.0, 'lines_crossing': 0,
           # (Nov 27 build #12: 3 roads in the whole city blocked every other fix) the look checks block the map only when
           # a chunk has more than a few; a few are printed with their place ('audit:' lines) to fix in the next round
           'street_no_centre_line': 3, 'divided_half_unpainted': 3, 'lanes_no_lines': 3, 'zebra_few_bars': 3,
