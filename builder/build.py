@@ -5,6 +5,7 @@ The browser only loads the triangles and draws them.
 
 Tile file (little endian):  'MK3T' u32 headerLen  header(JSON)  then the buffers listed in the header, back to back.
 Each layer: positions f32 xyz (metres, local), colours u8 rgb, extra f32 (per vertex, layer dependent), indices u32."""
+import zlib
 import json, math, os, sys, struct, hashlib, gzip, glob, argparse
 import numpy as np
 from shapely import wkb
@@ -1202,6 +1203,52 @@ try:
 except Exception as _e:                                          # (a new step-2 piece never breaks a build)
     print('lane arrows skipped:', _e, flush=True)
 print('lane arrows', NARROW, flush=True)
+
+# (Nov 30, week plan, v2 vs v3 at 300 spots; Mazen: "I need this kind of arrow style" (Codriver)) a faint straight arrow
+# in every lane, repeated along the road in the driving direction (each side of a two-way road its own way): every
+# ~50 m on streets, ~100 m on highways. Not near the ends (junctions, the turn arrows), not on bends, bridges or
+# junction areas, and always clear of the lane lines
+NDIR = 0
+try:
+    from shapely.affinity import scale as _sc
+    if 'T' not in ARROWS: ARROWS['T'] = _arrow_shape('T')
+    shT = ARROWS['T']; bwT = shT.bounds[2] - shT.bounds[0]
+    dshapes = []
+    for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
+        if rd['sub'] in ('driveway', 'parking_aisle', 'alley', 'link') or rd['cls'] in ('service', 'living_street', 'unknown'): continue
+        L = ss[-1]
+        if L < 60 or float(np.max(h)) > 0.3: continue
+        hy = rd['cls'] in ('motorway', 'trunk'); gap = 100.0 if hy else 50.0
+        n1 = lanes_dir(rd); Wv = np.asarray(WJ[ri], float) if hasattr(WJ[ri], '__len__') else np.full(len(pts), float(WJ[ri]))
+        sets = [(n1, 1)] if rd['ow'] else [(n1, 1), (n1, -1)]
+        ph = (zlib.crc32(str(rd['id']).encode()) % 7) * 7.0          # (a fixed shift per road: the same in every chunk)
+        for s_ in np.arange(25.0 + ph % gap, L - 25.0, gap):
+            if rd.get('tl') and L - s_ < 62: continue                   # (the turn arrows are there)
+            k_ = min(len(pts) - 2, int(np.searchsorted(ss, s_, side='right')) - 1)
+            a_ = max(0, k_ - 2); b_ = min(len(pts) - 1, k_ + 3)
+            t1 = pts[k_ + 1] - pts[k_]; t0 = pts[a_ + 1] - pts[a_]; t2 = pts[b_] - pts[b_ - 1]
+            nv = lambda v: v / (np.linalg.norm(v) + 1e-9)
+            if float(np.dot(nv(t0), nv(t2))) < 0.985: continue                # (bend: an arrow would point off the road)
+            t_ = nv(t1); nrm = np.array([-t_[1], t_[0]])
+            c0 = np.array([np.interp(s_, ss, pts[:, 0]), np.interp(s_, ss, pts[:, 1])]); w = float(np.interp(s_, ss, Wv))
+            if JZ is not None and JZ.contains(Point(*c0)): continue
+            for n, dr in sets:
+                if n < 1: continue
+                span = w if rd['ow'] else w / 2; lw_ = span / n
+                if lw_ < 2.5: continue
+                f_ = min(1.0, (lw_ - 1.4) / max(bwT, 0.1))
+                if f_ < 0.45: continue
+                ang = math.degrees(math.atan2(t_[1] * dr, t_[0] * dr)) - 90
+                for k in range(n):
+                    o = (-w / 2 + lw_ * (k + 0.5)) if rd['ow'] else dr * (lw_ * (k + 0.5))
+                    cx_, cz_ = c0 + nrm * o
+                    if on_other(ri, cx_, cz_, float(np.interp(s_, ss, h))): continue
+                    dshapes.append(_tr(_rot(_sc(shT, f_, f_, origin=(0, 0)), ang, origin=(0, 0)), cx_ - t_[0] * dr * 1.4 * f_, cz_ - t_[1] * dr * 1.4 * f_))
+                    NDIR += 1
+    if dshapes: flat_poly(unary_union(dshapes), 0.1, [176, 176, 170], 'paint')
+except Exception as _e:
+    print('direction arrows skipped:', _e, flush=True)
+print('direction arrows', NDIR, flush=True)
 if os.environ.get('MK_ARROWDBG'): json.dump(ARRDBG, open('/tmp/arrdbg.json', 'w'))
 
 # (Nov 28, step 2) painted bike lanes (OpenStreetMap cycleway=lane / cycleway:right|left|both): a green strip along the
