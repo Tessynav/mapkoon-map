@@ -1,0 +1,37 @@
+# Rebuilds one chunk of an earlier "Build map" run (same plan and heights) with the current builder, to find a failed
+# check's exact place. Changes nothing live.
+name: Chunk debug
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id: { description: 'Build map run id (its plan and heights are reused)', required: true }
+      chunk: { description: 'chunk id, e.g. 4_-8', required: true }
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip, cache-dependency-path: builder/requirements.txt }
+      - run: pip install -r builder/requirements.txt
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: plan, run-id: '${{ inputs.run_id }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'heights-*', path: h, merge-multiple: true, run-id: '${{ inputs.run_id }}', github-token: '${{ github.token }}' }
+      - name: Build the chunk
+        run: |
+          read T B < <(python -c "import json;c=[c for c in json.load(open('plan/plan.json'))['chunks'] if c['id']=='${{ inputs.chunk }}'][0];print(c['tiles'],c['bbox'])")
+          python builder/overture.py read plan/idx.json "$B" data
+          cp plan/osm_ways.json data/
+          cp plan/osm_bld.json data/ 2>/dev/null || true
+          cp plan/city.json.gz data/ 2>/dev/null || true
+          cp plan/citybld.json.gz data/ 2>/dev/null || true
+          cp plan/citytrees.json.gz data/ 2>/dev/null || true
+          python builder/build.py data out --tiles="$T" --heights h | tee build.log | grep -iE "check|wall" || true
+          cat out/checks.json 2>/dev/null || ls out

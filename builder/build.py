@@ -1930,8 +1930,14 @@ chk['traffic_lights_bunched'] = _TLB
 ends = defaultdict(list)
 for rd, (ss, pts, lvl), h in zip(roads, prof, H):
     for (x, z), hv in ((pts[0], h[0]), (pts[-1], h[-1])):
-        if owned(tile_of(x, z)): ends[(round(x, 1), round(z, 1))].append(float(hv))
-steps = [max(v) - min(v) for v in ends.values() if len(v) > 1]
+        if owned(tile_of(x, z)): ends[(round(x, 1), round(z, 1))].append((float(hv), rd['id'], rd['cls'], rd.get('sub') or ''))
+steps = []
+for (x, z), v in ends.items():
+    if len(v) < 2: continue
+    d = max(a[0] for a in v) - min(a[0] for a in v); steps.append(d)
+    if d > 1.0:   # say where, so it can be found without rebuilding (Dec 1)
+        print('checks: wall at junction x=%.1f z=%.1f lon=%.5f lat=%.5f' % (x, z, x / KX + LON0, -z / KY + LAT0),
+              [(round(a[0], 2), a[1], a[2], a[3]) for a in v])
 chk['wall_at_junction'] = sum(1 for d in steps if d > 1.0)            # Nov 26: a bridge starting as a wall at a crosswalk
 chk['pier_on_road'] = 0                                               # Nov 26: piers in the middle of Autoroute 15 (placed clear of roads)
 chk['too_high_road'] = sum(1 for rd, (ss, pts, lvl), h in zip(roads, prof, H) if h.max() > 45 and owned(tile_of(*pts[0])))
