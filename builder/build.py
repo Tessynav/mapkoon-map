@@ -604,9 +604,9 @@ for r in seg:
                     under_ = [_LOWR[k] for k in _RTREE.query(seg_)]
                     if os.environ.get('MK_RAILDBG'):
                         _m = pts[(q_ + e_) // 2]; _hit = [k for k in _RTREE.query(seg_) if _LOWR[k].intersects(seg_)]
-                        print('RAILDBG %.5f,%.5f len %.0f hits' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0, ss[e_ - 1] - ss[q_]), [(_LOWR_ID[k]) for k in _hit][:4])
-                    over_ = [_RAISED[k] for k in _UTREE.query(seg_.buffer(6))] if _UTREE is not None else []
-                    if not any(g_.intersects(seg_) for g_ in under_) or any(g_.distance(seg_) < 6 for g_ in over_):
+                        print('RAILDBG %.5f,%.5f len %.0f hits' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0, ss[e_ - 1] - ss[q_]), [(_LOWR_ID[k]) for k in _hit][:4], 'raised road dist', round(min([g_.distance(seg_) for g_ in _RAISED] + [999]), 1))
+                    over_ = [_RAISED[k] for k in _UTREE.query(seg_.buffer(20))] if _UTREE is not None else []
+                    if not any(g_.intersects(seg_) for g_ in under_) or any(g_.distance(seg_) < 20 for g_ in over_):
                         tgt[q_:e_] = 0; NRAILUNDER += 1; _m = pts[(q_ + e_) // 2]
                         print('audit: short rail bridge kept on the ground (no road under it, or an overpass above) at %.5f,%.5f' % (-_m[1] / KY + LAT0, _m[0] / KX + LON0), flush=True)
             q_ = e_
