@@ -1,0 +1,36 @@
+name: Topology builder integration
+on:
+  push:
+    branches: [dev/map-accuracy]
+    paths:
+      - 'builder/build.py'
+      - 'builder/road_topology.py'
+      - '.github/workflows/topology-builder.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r builder/requirements.txt
+      - run: |
+          git fetch --depth=1 origin 47861117fed0ab163fdcf0d0272d0d33227e29d5
+          git worktree add --detach sample FETCH_HEAD
+          read latlon TL < sample/AREA.txt
+          MAPKOON_TOPOLOGY_AUDIT=1 MAPKOON_PRESERVE_CENTERLINE=1 MAPKOON_PRESERVE_VERTICES=1 python builder/build.py sample/data corrected --tiles="$TL" --pad 0 > build.log 2>&1
+          grep 'topology audit:' build.log
+          python builder/audit_network.py sample/data corrected report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: topology-builder-report
+          path: |
+            build.log
+            report.json
+            corrected/topology-parts.json
