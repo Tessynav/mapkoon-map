@@ -558,6 +558,23 @@ for i, (rd, (ss, pts, lvl)) in enumerate(zip(roads, prof)):
         w0, w1 = joint_w(i, 0), joint_w(i, 1)
         v += np.where(ss < T_, (w0 - W) * (1 - ss / T_), 0.0) + np.where(L - ss < T_, (w1 - W) * (1 - (L - ss) / T_), 0.0)
     WJ.append(v)
+if TOPOLOGY_AUDIT and os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
+    seam_checks = []
+    for i, rd in enumerate(roads):
+        for k in (0, 1):
+            c = cont(i, k)
+            if c is None: continue
+            j, kj = c
+            if i >= j or cont(j, kj) != (i, k): continue
+            if any(roads[m]['sub'] in ('driveway', 'parking_aisle') for m in (i,j)): continue
+            if (rd['sub'] == 'link') != (roads[j]['sub'] == 'link'): continue
+            if not (endpoint_keys[(rd['id'], k)] & endpoint_keys[(roads[j]['id'], kj)]): continue
+            if abs(float(H[i][0 if k==0 else -1])-float(H[j][0 if kj==0 else -1])) > 1.: continue
+            delta = abs(float(WJ[i][0 if k==0 else -1])-float(WJ[j][0 if kj==0 else -1]))
+            seam_checks.append(dict(a=rd['id'], b=roads[j]['id'], width_delta=delta))
+    worst = max((v['width_delta'] for v in seam_checks), default=0.)
+    print('width seam audit:', len(seam_checks), 'connections; max mismatch', worst, flush=True)
+    assert seam_checks and worst < 0.001, 'Width seam regression'
 print('road pieces with a tapered width', sum(1 for v, rd in zip(WJ, roads) if np.ptp(v) > 0.05), flush=True)
 
 # (Nov 30, week plan, Mazen + Codriver's picture: "merging between 3 lanes and 2 lanes feels not right") where a highway
