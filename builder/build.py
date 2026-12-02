@@ -488,6 +488,29 @@ if TOPOLOGY_AUDIT:
     candidates = [v for v in topology_continuations if v['status']=='shared'
                   and v['oneway_a'] and v['oneway_b'] and v['a_end']==1 and v['b_end']==0
                   and v['lanes_a']>0 and v['lanes_b']>0 and v['lanes_a']!=v['lanes_b']]
+    from lane_transition import candidate_side
+    by_id = {rd['id']: i for i, rd in enumerate(roads)}
+    for v in candidates:
+        i, j = by_id[v['a']], by_id[v['b']]
+        # Restrict hypotheses to mainline transitions with source-connected ramps.
+        v['side'] = None
+        if roads[i]['sub']=='link' or roads[j]['sub']=='link': continue
+        if roads[i]['cls'] not in ('motorway','trunk') or roads[j]['cls'] not in ('motorway','trunk'): continue
+        shared = endpoint_keys[(v['a'],1)] & endpoint_keys[(v['b'],0)]
+        ramps = []
+        for m in END_AT[ENDS[i][1]]:
+            if m in (i,j) or roads[m]['sub']!='link' or not roads[m]['ow']: continue
+            for k in ends_at(m,ENDS[i][1]):
+                if not shared & endpoint_keys[(roads[m]['id'],k)]: continue
+                # Added lane: incoming ramp. Dropped lane: outgoing ramp.
+                if k != (1 if v['lanes_b']>v['lanes_a'] else 0): continue
+                if abs(float(H[m][0 if k==0 else -1])-float(H[i][-1]))>1.: continue
+                d = end_dir(m,k)
+                ramps.append((float(d[0]),-float(d[1])))
+        d = -end_dir(i,1)
+        v['side'] = candidate_side((float(d[0]),-float(d[1])),ramps)
+    from collections import Counter
+    print('lane side hypotheses:', dict(Counter(str(v['side']) for v in candidates)), flush=True)
     print('mapped lane transition candidates:', len(candidates), flush=True)
     for v in topology_continuations:
         if v['status']!='shared':
