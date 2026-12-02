@@ -28,3 +28,32 @@ def transition(before, after, side, length, distance, lane_width=3.5):
                            bounds=sorted((edge,end)), through=i<min(before,after)))
         edge = end
     return result
+
+def candidate_side(travel, branches, min_angle=5., max_angle=60.):
+    """Conservative side hypothesis from outward ramp vectors.
+    Coordinates are east/north, travel points forward. Branch vectors
+    must point away from the junction. Caller supplies only relevant ramps.
+    This is evidence, not verified lane geometry.
+    """
+    if not 0 < min_angle < max_angle < 90:
+        raise ValueError("invalid angle thresholds")
+    def unit(v):
+        if len(v)!=2 or not all(math.isfinite(x) for x in v):
+            return None
+        n=math.hypot(*v)
+        return (v[0]/n,v[1]/n) if n>1e-9 else None
+    t=unit(travel)
+    if t is None or not branches:
+        return None
+    sides=set()
+    for branch in branches:
+        b=unit(branch)
+        if b is None:
+            return None
+        dot=t[0]*b[0]+t[1]*b[1]
+        cross=t[0]*b[1]-t[1]*b[0]
+        angle=math.degrees(math.atan2(abs(cross),abs(dot)))
+        if not min_angle <= angle <= max_angle:
+            return None
+        sides.add("left" if cross>0 else "right")
+    return next(iter(sides)) if len(sides)==1 else None
