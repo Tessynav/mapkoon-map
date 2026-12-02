@@ -1,0 +1,70 @@
+name: Polygon-first asphalt pilot
+on:
+  push:
+    branches: [dev/map-accuracy]
+    paths: ['.github/workflows/polygon-asphalt.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r builder/requirements.txt
+      - name: Acquire Nun's Island reference data
+        run: |
+          set -e
+          read W S E N TL <<< $(PYTHONPATH=builder python -c "from plan import *; x,z=to_xz(-73.547,45.452); a,b=math.floor(x/T),math.floor(z/T); t=(a-2,b-2,a+3,b+3); print(*chunk_bbox(t),','.join(map(str,t)))")
+          echo "TL=$TL" >> "$GITHUB_ENV"
+          python builder/overture.py index "$W,$S,$E,$N" idx.json
+          python builder/overture.py read idx.json "$W,$S,$E,$N" data
+          git fetch --depth 1 origin city
+          git worktree add --detach city-data FETCH_HEAD
+          python builder/city.py prep city-data data/city.json.gz
+          sudo apt-get update -q
+          sudo apt-get install -y -q osmium-tool
+          python builder/osm.py "$W,$S,$E,$N" data/osm_ways.json
+      - name: Build matched comparison
+        run: |
+          set -e
+          export MAPKOON_PRESERVE_CENTERLINE=1 MAPKOON_PRESERVE_VERTICES=1
+          python builder/build.py data baseline --tiles="$TL" --pad 0 > baseline.log 2>&1 || { tail -100 baseline.log; exit 1; }
+          MAPKOON_POLYGON_ASPHALT=1 MAPKOON_POLYGON_WINDOWS='[[-73.5440,45.4572,-73.5422,45.4584]]' python builder/build.py data corrected --tiles="$TL" --pad 0 > corrected.log 2>&1 || { tail -100 corrected.log; exit 1; }
+          grep 'polygon asphalt audit:' corrected.log
+      - name: Package comparison
+        run: |
+          PYTHONPATH=builder python - <<'PY'
+          import json,pathlib
+          from plan import LON0,LAT0,KX,KY,T
+          for name in ('baseline','corrected'):
+              root=pathlib.Path(name)
+              tiles=[[ *map(int,f.name[:-7].split('_')),f.stat().st_size] for f in sorted((root/'t').glob('*.bin.gz'))]
+              nets=sorted(f.name[:-8] for f in (root/'n').glob('*.json.gz'))
+              assert tiles and nets
+              (root/'index.json').write_text(json.dumps(dict(v=2,format='MK3Q',lon0=LON0,lat0=LAT0,kx=KX,ky=KY,T=T,region='polygon-asphalt-'+name,credit='© OpenStreetMap contributors · Overture Maps Foundation · Ville de Montréal (CC BY 4.0)',tiles=tiles,net=nets)))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: polygon-asphalt-comparison
+          path: |
+            baseline.log
+            corrected.log
+            baseline/
+            corrected/
+      - name: Publish isolated comparison
+        run: |
+          mkdir comparison
+          cp -r baseline corrected comparison/
+          cd comparison
+          git init -q -b experimental-polygon-asphalt
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add .
+          git commit -qm "Reference asphalt comparison ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:experimental-polygon-asphalt
