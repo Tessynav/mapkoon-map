@@ -220,6 +220,11 @@ def sub_rules(rules, a, b):
     return out
 
 
+# Experimental read-only connector metadata. Do not change geometry or matching.
+TOPOLOGY_AUDIT = os.environ.get('MAPKOON_TOPOLOGY_AUDIT') == '1'
+if TOPOLOGY_AUDIT:
+    from road_topology import part_connectors, endpoint_index
+    topology_parts = []
 NSPLIT = [0]
 roads = []
 nosm = 0
@@ -246,7 +251,18 @@ for r in seg:
         roads.append(dict(g=g_, cls=r['class'], sub=sub, w=w, ow=ow, lv=sub_rules(lv, a_, b_), fl=sub_rules(fl, a_, b_), id=r['id'] if k_ == 0 else '%s~%d' % (r['id'], k_),
                           nm=(r.get('names') or {}).get('primary'), ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=wid_ is not None,
                           lm=(o or {}).get('lm', 1), bk=(o or {}).get('bk', ''), tl=(o or {}).get('tl', '')))
+        if TOPOLOGY_AUDIT:
+            # Preserve original fractional references for audit only.
+            # These are not yet converted to projected geometry distances.
+            topology_parts.append((roads[-1]['id'], part_connectors(r['id'], jl(r.get('connectors')) or [], a_, b_)))
         if k_: NSPLIT[0] += 1
+if TOPOLOGY_AUDIT:
+    idx = endpoint_index(topology_parts)
+    print('topology audit: parts', len(topology_parts), 'endpoint identities', len(idx),
+          'shared endpoint identities', sum(len(v)>1 for v in idx.values()), flush=True)
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(OUT, 'topology-parts.json'), 'w') as f:
+        json.dump(topology_parts, f)
 print('roads', len(roads), 'with OpenStreetMap lanes/width', nosm, '| extra parts from roads made of several OpenStreetMap ways', NSPLIT[0])
 # (Nov 27) real widths: measured across the City of Montréal's curb outlines where it has the street (city.py)
 try:
