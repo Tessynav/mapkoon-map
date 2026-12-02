@@ -35,6 +35,7 @@ jobs:
           export MAPKOON_PRESERVE_CENTERLINE=1 MAPKOON_PRESERVE_VERTICES=1
           python builder/build.py data baseline --tiles="$TL" --pad 0 > baseline.log 2>&1 || { tail -100 baseline.log; exit 1; }
           MAPKOON_POLYGON_ASPHALT=1 MAPKOON_POLYGON_WINDOWS='[[-73.5440,45.4572,-73.5422,45.4584]]' python builder/build.py data corrected --tiles="$TL" --pad 0 > corrected.log 2>&1 || { tail -100 corrected.log; exit 1; }
+          grep 'polygon coverage audit:' corrected.log
           grep 'polygon asphalt audit:' corrected.log
       - name: Package comparison
         run: |
