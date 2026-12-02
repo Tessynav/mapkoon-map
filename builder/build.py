@@ -1003,6 +1003,24 @@ if os.environ.get('MAPKOON_POLYGON_ASPHALT') == '1':
         target=reference.intersection(interior)
         if target.is_empty: raise ValueError('No usable reference asphalt in window')
         old=road_u.intersection(interior)
+        # Preserve entire modeled corridors when reference coverage along their
+        # centerline is incomplete. This is a conservative proxy, not survey QA.
+        missing=[]
+        checked=0
+        for rd,(_,p,_),h in zip(roads,prof,H):
+            if np.max(h)>.15 or rd['sub'] in ('driveway','parking_aisle','alley'): continue
+            line=LineString(p).intersection(interior)
+            if line.length<1: continue
+            checked+=1
+            uncovered=line.difference(reference.buffer(.25)).length
+            if uncovered>max(.5,.02*line.length):
+                missing.append(LineString(p).buffer(float(rd['w'])/2+5))
+        if missing:
+            interior=interior.difference(unary_union(missing))
+        target=reference.intersection(interior)
+        old=road_u.intersection(interior)
+        print('polygon coverage audit:',json.dumps(dict(checked=checked,protected=len(missing),eligible_m2=interior.area)),flush=True)
+        if target.is_empty: raise ValueError('No eligible reference asphalt after coverage safeguard')
         print('polygon asphalt audit:',json.dumps(dict(added_m2=target.difference(old).area,removed_m2=old.difference(target).area)),flush=True)
         road_u=road_u.difference(interior).union(target)
 drive_u = unary_union(flat_parts['drive']).difference(road_u)
