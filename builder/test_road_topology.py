@@ -1,5 +1,5 @@
 import unittest
-from road_topology import inventory
+from road_topology import inventory, part_connectors, endpoint_index
 
 class TopologyTests(unittest.TestCase):
     def test_shared_and_interior(self):
@@ -15,3 +15,23 @@ class TopologyTests(unittest.TestCase):
         c,g=inventory([dict(id="a",subtype="road",connectors=[dict(connector_id="x",at=2)])])
         self.assertEqual(c["invalid_connectors"],1)
         self.assertEqual(g,{})
+
+    def test_split_identity(self):
+        cs=[dict(connector_id="a",at=0),dict(connector_id="b",at=.75),dict(connector_id="c",at=1)]
+        p=part_connectors("road",cs,0,.5)
+        q=part_connectors("road",cs,.5,1)
+        idx=endpoint_index([("p",p),("q",q)])
+        self.assertEqual(idx[("split","road",.5)],{("p",1),("q",0)})
+        self.assertIn((("source","b"),.5),q)
+        self.assertNotIn(("source","b"),idx)
+    def test_connector_at_split(self):
+        cs=[dict(connector_id="junction",at=.5)]
+        p=part_connectors("road",cs,0,.5)
+        q=part_connectors("road",cs,.5,1)
+        r=part_connectors("ramp",[dict(connector_id="junction",at=0)],0,1)
+        idx=endpoint_index([("p",p),("q",q),("r",r)])
+        self.assertEqual(idx[("source","junction")],{("p",1),("q",0),("r",0)})
+    def test_unrelated_split(self):
+        p=part_connectors("bridge",[],0,.5)
+        q=part_connectors("ground",[],.5,1)
+        self.assertFalse(set(k for k,a in p)&set(k for k,a in q))
