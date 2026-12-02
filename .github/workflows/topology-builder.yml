@@ -55,7 +55,8 @@ jobs:
               assert len(pairs)==min(a,b)
               assert len({x for x,y in pairs})==len({y for x,y in pairs})==len(pairs)
               assert all(0<=x<a and 0<=y<b for x,y in pairs)
-              assert all((x==y if r['side']=='right' else a-1-x==b-1-y) for x,y in pairs)
+              assert r['index_origin']=='right'
+              assert all((x==y if r['side']=='left' else a-1-x==b-1-y) for x,y in pairs)
           print('Validated provisional lane correspondences:',len(rows))
           PY
       - name: Generate standalone pilot index
