@@ -530,6 +530,7 @@ if TOPOLOGY_AUDIT:
             confidence='hypothesis',lanes_a=a,lanes_b=b,links=links))
     with open(os.path.join(OUT,'lane-correspondence.json'),'w') as f:
         json.dump(lane_links,f)
+    assert all(len(v['links']) == min(v['lanes_a'], v['lanes_b']) for v in lane_links)
     print('lane correspondence hypotheses:',len(lane_links),flush=True)
     from collections import Counter
     print('lane side hypotheses:', dict(Counter(str(v['side']) for v in candidates)), flush=True)
