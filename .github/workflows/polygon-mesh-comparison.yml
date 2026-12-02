@@ -2,7 +2,7 @@ name: Polygon pilot final mesh comparison
 on:
   push:
     branches: [dev/map-accuracy]
-    paths: ['.github/workflows/polygon-mesh-comparison.yml']
+    paths: ['.github/workflows/polygon-mesh-comparison.yml','builder/compare_asphalt.py']
   workflow_dispatch:
 permissions:
   contents: write
