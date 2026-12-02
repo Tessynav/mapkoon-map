@@ -130,7 +130,7 @@ def widths(roads, U, step=5.0, keep_end=6.0, log=print):
         if L < 2 * keep_end + 4: no('short'); continue
         UL = local(g)
         if UL is None: no('few samples (not a city street?)'); continue
-        ws = []; offs = []
+        ws = []; offs = []; sections = []
         for s in np.arange(keep_end, L - keep_end + 0.01, step):
             m = g.interpolate(s); a = g.interpolate(max(0, s - 2)); b = g.interpolate(min(L, s + 2))
             dx, dz = b.x - a.x, b.y - a.y; n = math.hypot(dx, dz)
@@ -142,7 +142,10 @@ def widths(roads, U, step=5.0, keep_end=6.0, log=print):
                 if q.geom_type == 'LineString' and q.distance(m) < 0.01: seg = q
             if seg is None: continue
             p0, p1 = seg.coords[0], seg.coords[-1]
-            dl = math.hypot(p0[0] - m.x, p0[1] - m.y); dr = math.hypot(p1[0] - m.x, p1[1] - m.y)
+            # Signed projection identifies the actual side regardless of GEOS coordinate order.
+            offsets = sorted((float((p[0]-m.x)*nx+(p[1]-m.y)*nz) for p in (p0,p1)))
+            dl, dr = -offsets[0], offsets[1]
+            if dl <= 0 or dr <= 0 or max(dl,dr) >= 24.9: continue
             # another road running alongside within the same surface (a divided road with only paint between, or
             # a service road next to it): stop half way to it
             for j in tree.query(ray):
@@ -157,10 +160,12 @@ def widths(roads, U, step=5.0, keep_end=6.0, log=print):
                 if side < 0: dl = min(dl, d / 2)
                 else: dr = min(dr, d / 2)
             ws.append(dl + dr); offs.append((dr - dl) / 2)
+            sections.append([round(float(s),2),round(dl,2),round(dr,2)])
         if len(ws) < 2: no('few samples (not a city street?)'); continue
         ws = np.array(ws); med = float(np.median(ws)); q1, q3 = np.percentile(ws, [25, 75])
         if q3 - q1 > max(3.0, 0.35 * med): no('measures disagree'); continue   # (keep the estimate)
         if not (3.0 <= med <= CAP[rd['cls']]): no('out of range'); continue
+        rd['curb_sections'] = sections  # measured offsets, not inferred from average width
         rd['w'] = round(med, 1); rd['wsrc'] = 'city'; done += 1; stats.append(med - rd['w0'])
         if abs(float(np.median(offs))) > 1.0: asym += 1
     # short pieces (and ones whose measures disagreed) between measured pieces of the same street: the width of the
