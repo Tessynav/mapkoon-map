@@ -60,6 +60,29 @@ def endpoint_index(parts):
                 index[key].add((part_id,int(at)))
     return index
 
+def projected_fraction(fraction, geographic, projected):
+    """Convert ellipsoidal length fraction to projected polyline fraction.
+    Interpolation within each source edge is linear in its projected endpoints.
+    """
+    from pyproj import Geod
+    from bisect import bisect_right
+    from itertools import accumulate
+    if not 0 <= fraction <= 1 or len(geographic)!=len(projected) or len(geographic)<2:
+        raise ValueError("invalid linear reference")
+    if fraction in (0,1):
+        return float(fraction)
+    geod=Geod(ellps="WGS84")
+    geo=[geod.inv(*a[:2],*b[:2])[2] for a,b in zip(geographic,geographic[1:])]
+    planar=[math.dist(a[:2],b[:2]) for a,b in zip(projected,projected[1:])]
+    g=[0.,*accumulate(geo)]
+    p=[0.,*accumulate(planar)]
+    if not g[-1] or not p[-1]:
+        raise ValueError("zero length road")
+    target=fraction*g[-1]
+    i=min(len(geo)-1,bisect_right(g,target)-1)
+    u=(target-g[i])/geo[i] if geo[i] else 0.
+    return (p[i]+u*planar[i])/p[-1]
+
 if __name__=="__main__":
     counts,groups=inventory(json.loads(Path(sys.argv[1]).read_text()))
     print(json.dumps(counts,indent=2))
