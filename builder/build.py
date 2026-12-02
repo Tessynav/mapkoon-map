@@ -524,10 +524,10 @@ if TOPOLOGY_AUDIT:
         if side not in ('left','right'): continue
         a,b = int(v['lanes_a']),int(v['lanes_b'])
         def lane_index(slot,n):
-            return slot if side=='right' else n-1-slot
+            return slot if side=='left' else n-1-slot
         links = [[lane_index(slot,a),lane_index(slot,b)] for slot in range(min(a,b))]
         lane_links.append(dict(a=v['a'],b=v['b'],side=side,
-            confidence='hypothesis',lanes_a=a,lanes_b=b,links=links))
+            confidence='hypothesis',index_origin='right',lanes_a=a,lanes_b=b,links=links))
     with open(os.path.join(OUT,'lane-correspondence.json'),'w') as f:
         json.dump(lane_links,f)
     assert all(len(v['links']) == min(v['lanes_a'], v['lanes_b']) for v in lane_links)
