@@ -57,3 +57,29 @@ def candidate_side(travel, branches, min_angle=5., max_angle=60.):
             return None
         sides.add("left" if cross>0 else "right")
     return next(iter(sides)) if len(sides)==1 else None
+
+
+def anchored_transition(before_widths, after_widths, side, length, distance, edge_start, edge_end):
+    """Interpolate cross sections relative to supplied reference edges.
+    Width arrays are ordered from the unchanged edge. Missing slots taper
+    to zero. Edges must be derived from external geometry, not guessed here.
+    """
+    a,b=list(before_widths),list(after_widths)
+    if not a or not b or side not in ('left','right'):
+        raise ValueError('invalid lane configuration')
+    if not all(math.isfinite(v) and v>0 for v in a+b):
+        raise ValueError('invalid lane widths')
+    if not all(math.isfinite(v) for v in (length,distance,edge_start,edge_end)) or length<=0:
+        raise ValueError('invalid reference dimensions')
+    t=max(0.,min(1.,distance/length))
+    u=t*t*(3-2*t)
+    edge=edge_start+(edge_end-edge_start)*u
+    sign=1 if side=='left' else -1
+    result=[]
+    for i in range(max(len(a),len(b))):
+        w=(a[i] if i<len(a) else 0.)*(1-u)+(b[i] if i<len(b) else 0.)*u
+        end=edge+sign*w
+        result.append(dict(slot=i,width=w,center=(edge+end)/2,
+                           bounds=sorted((edge,end)),through=i<min(len(a),len(b))))
+        edge=end
+    return result
