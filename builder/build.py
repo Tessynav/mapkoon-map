@@ -538,6 +538,15 @@ def joint_w(i, k):
     if (roads[i]['sub'] == 'link') != (roads[j]['sub'] == 'link'): return roads[i]['w']
     if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') != '1' and roads[i]['sub'] != 'link' and abs(roads[i]['w'] - roads[j]['w']) >= 1.5 and roads[i]['cls'] in ('motorway', 'trunk', 'primary') and roads[i]['ow'] and straightness(i, j) >= 0.97 and any(roads[m]['sub'] == 'link' for m in END_AT[ENDS[i][k]] if m not in (i, j)):
         return roads[i]['w']                                   # (a lane added/dropped where a ramp joins: see RAMPSIDE)
+    if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
+        # Only mutually selected, same-level continuations share a seam width.
+        # Both ends must calculate the same value, independently of other roads.
+        if cont(j, kj) != (i, k): return roads[i]['w']
+        if abs(float(H[i][0 if k == 0 else -1]) - float(H[j][0 if kj == 0 else -1])) > 1.: return roads[i]['w']
+        if TOPOLOGY_AUDIT:
+            if not (endpoint_keys[(roads[i]['id'], k)] & endpoint_keys[(roads[j]['id'], kj)]):
+                return roads[i]['w']
+        return (roads[i]['w'] + roads[j]['w']) / 2
     cc = cont(j, kj)
     return (roads[j]['w'] + roads[cc[0]]['w']) / 2 if cc is not None else roads[j]['w']
 
