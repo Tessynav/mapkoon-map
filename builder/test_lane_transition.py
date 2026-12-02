@@ -1,5 +1,5 @@
 import unittest
-from lane_transition import transition, candidate_side
+from lane_transition import transition, candidate_side, anchored_transition
 
 class LaneTransitions(unittest.TestCase):
     def test_counts_and_continuity(self):
@@ -36,6 +36,24 @@ class LaneTransitions(unittest.TestCase):
         self.assertIsNone(candidate_side((1,0),[(0,1)]))
         self.assertIsNone(candidate_side((1,0),[]))
         self.assertIsNone(candidate_side((0,0),[(1,.3)]))
+
+    def test_anchored_transition(self):
+        for side in ('left','right'):
+            for a,b in [([3.2,3.7],[3.2,3.7,3.4]),([3.2,3.7,3.4],[3.2,3.7])]:
+                for d in range(101):
+                    lanes=anchored_transition(a,b,side,100,d,-2,-2)
+                    self.assertAlmostEqual(lanes[0]['width'],3.2)
+                    self.assertAlmostEqual(lanes[1]['width'],3.7)
+                    self.assertAlmostEqual(lanes[0]['center'],-2+(1 if side=='left' else -1)*1.6)
+                    for x,y in zip(lanes,lanes[1:]):
+                        self.assertAlmostEqual(x['bounds'][1 if side=='left' else 0],y['bounds'][0 if side=='left' else 1])
+                for d,widths in [(0,a),(100,b)]:
+                    lanes=anchored_transition(a,b,side,100,d,-2,-2)
+                    self.assertEqual([x['width'] for x in lanes if x['width']>0],widths)
+        self.assertAlmostEqual(anchored_transition([3],[4],'left',100,50,-2,-1)[0]['center'],.25)
+        for a,b in [([], [3]),([0],[3]),([float('nan')],[3])]:
+            with self.assertRaises(ValueError):
+                anchored_transition(a,b,'left',100,50,0,0)
 
 if __name__=="__main__":
     unittest.main()
