@@ -1,4 +1,4 @@
-name: Centerline correction experiment
+name: Source vertex preservation experiment
 on:
   push:
     branches: [dev/map-accuracy]
@@ -23,8 +23,8 @@ jobs:
       - name: Build controlled comparison
         run: |
           read latlon TL < sample/AREA.txt
-          python builder/build.py sample/data baseline --tiles="$TL" --pad 0 > baseline.log
-          MAPKOON_PRESERVE_CENTERLINE=1 python builder/build.py sample/data corrected --tiles="$TL" --pad 0 > corrected.log
+          MAPKOON_PRESERVE_CENTERLINE=1 python builder/build.py sample/data baseline --tiles="$TL" --pad 0 > baseline.log
+          MAPKOON_PRESERVE_CENTERLINE=1 MAPKOON_PRESERVE_VERTICES=1 python builder/build.py sample/data corrected --tiles="$TL" --pad 0 > corrected.log
           grep -E 'highway pieces widened|checks' baseline.log corrected.log
       - name: Audit and compare
         run: |
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: centerline-experiment
+          name: vertex-experiment
           path: |
             *-report.json
             baseline.log
