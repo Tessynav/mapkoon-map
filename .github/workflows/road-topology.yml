@@ -1,0 +1,29 @@
+name: Road topology coverage
+on:
+  push:
+    branches: [dev/map-accuracy]
+    paths:
+      - 'builder/road_topology.py'
+      - 'builder/test_road_topology.py'
+      - '.github/workflows/road-topology.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s builder -p test_road_topology.py -v
+      - run: |
+          git fetch --depth=1 origin 47861117fed0ab163fdcf0d0272d0d33227e29d5
+          git show FETCH_HEAD:data/segment.json > segments.json
+          python builder/road_topology.py segments.json topology.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: topology-coverage
+          path: topology.json
