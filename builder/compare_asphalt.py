@@ -21,12 +21,14 @@ def ground(root,region):
         for layer in h['layers']:
             nv,ni=layer['nv'],layer['ni']
             p=read('<i2',nv*3).reshape(-1,3)*h['q']
-            read('u1',nv*3)
+            colors=read('u1',nv*3).reshape(-1,3)
             if layer['e']: read('<f4',nv)
             ids=read('<u2' if layer['i16'] else '<u4',ni)
             if layer['name']!='road': continue
             p[:,0]+=h['o'][0];p[:,2]+=h['o'][1]
-            for tri in p[ids.reshape(-1,3)]:
+            for ix in ids.reshape(-1,3):
+                if not np.all(colors[ix]==[58,61,68]): continue
+                tri=p[ix]
                 if np.max(abs(tri[:,1]-.06))>.025: continue
                 g=Polygon(tri[:,[0,2]])
                 if g.is_valid and g.area>0 and g.intersects(region):
