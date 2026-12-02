@@ -223,8 +223,9 @@ def sub_rules(rules, a, b):
 # Experimental read-only connector metadata. Do not change geometry or matching.
 TOPOLOGY_AUDIT = os.environ.get('MAPKOON_TOPOLOGY_AUDIT') == '1'
 if TOPOLOGY_AUDIT:
-    from road_topology import part_connectors, endpoint_index
+    from road_topology import part_connectors, endpoint_index, projected_fraction
     topology_parts = []
+    topology_source_id = None
 NSPLIT = [0]
 roads = []
 nosm = 0
@@ -252,9 +253,15 @@ for r in seg:
                           nm=(r.get('names') or {}).get('primary'), ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=wid_ is not None,
                           lm=(o or {}).get('lm', 1), bk=(o or {}).get('bk', ''), tl=(o or {}).get('tl', '')))
         if TOPOLOGY_AUDIT:
-            # Preserve original fractional references for audit only.
-            # These are not yet converted to projected geometry distances.
-            topology_parts.append((roads[-1]['id'], part_connectors(r['id'], jl(r.get('connectors')) or [], a_, b_)))
+            # Diagnostic metadata only; does not alter road geometry.
+            # Convert connector positions to the builder's projected reference.
+            if k_ == 0 or topology_source_id != r['id']:
+                topology_source_id = r['id']
+                geo = list(wkb.loads(bytes.fromhex(r['geometry'])).coords)
+                planar = list(r['g'].coords)
+                topology_connectors = [dict(c, at=projected_fraction(c['at'], geo, planar))
+                                       for c in jl(r.get('connectors')) or []]
+            topology_parts.append((roads[-1]['id'], part_connectors(r['id'], topology_connectors, a_, b_)))
         if k_: NSPLIT[0] += 1
 if TOPOLOGY_AUDIT:
     idx = endpoint_index(topology_parts)
