@@ -34,6 +34,32 @@ def inventory(records):
     counts["single_road_connectors"]=len(groups)-counts["shared_connectors"]
     return dict(counts), {k:sorted(v) for k,v in groups.items()}
 
+def part_connectors(source_id, connectors, start, end, eps=1e-9):
+    """Preserve source connector IDs and synthetic split identities.
+    Ranges must use the same linear reference system as connectors.
+    Synthetic IDs are scoped to the original road, never coordinates.
+    """
+    if not 0 <= start < end <= 1:
+        raise ValueError("invalid split range")
+    result=[]
+    for c in connectors or []:
+        at=c["at"]
+        if start-eps <= at <= end+eps:
+            result.append((("source",c["connector_id"]),max(0.,min(1.,(at-start)/(end-start)))))
+    for at,local in ((start,0.),(end,1.)):
+        if not any(abs(pos-local)<=eps for _,pos in result):
+            result.append((("split",source_id,round(at,12)),local))
+    return sorted(result,key=lambda x:x[1])
+
+def endpoint_index(parts):
+    """Index physical endpoints only; interior connections stay explicit."""
+    index=defaultdict(set)
+    for part_id, connectors in parts:
+        for key,at in connectors:
+            if at in (0.,1.):
+                index[key].add((part_id,int(at)))
+    return index
+
 if __name__=="__main__":
     counts,groups=inventory(json.loads(Path(sys.argv[1]).read_text()))
     print(json.dumps(counts,indent=2))
