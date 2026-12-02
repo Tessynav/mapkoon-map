@@ -27,8 +27,8 @@ jobs:
           git fetch --depth=1 origin 47861117fed0ab163fdcf0d0272d0d33227e29d5
           git worktree add --detach sample FETCH_HEAD
           read latlon TL < sample/AREA.txt
-          MAPKOON_TOPOLOGY_AUDIT=1 MAPKOON_PRESERVE_CENTERLINE=1 MAPKOON_PRESERVE_VERTICES=1 python builder/build.py sample/data corrected --tiles="$TL" --pad 0 > build.log 2>&1
-          grep -E 'topology audit:|topology continuation audit:|mapped lane transition candidates:|connector disagreement:' build.log
+          MAPKOON_TOPOLOGY_AUDIT=1 MAPKOON_PRESERVE_CENTERLINE=1 MAPKOON_PRESERVE_VERTICES=1 python builder/build.py sample/data corrected --tiles="$TL" --pad 0 > build.log 2>&1 || { tail -100 build.log; exit 1; }
+          grep -E 'topology audit:|topology continuation audit:|lane side hypotheses:|mapped lane transition candidates:|connector disagreement:' build.log
           python builder/audit_network.py sample/data corrected report.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -40,3 +40,14 @@ jobs:
             corrected/topology-parts.json
             corrected/topology-continuations.json
             corrected/lane-transition-candidates.json
+      - name: Package corrected pilot tiles
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: corrected-pilot-map
+          path: |
+            corrected/t/
+            corrected/n/
+            corrected/index.json
+            sample/AREA.txt
+          if-no-files-found: error
