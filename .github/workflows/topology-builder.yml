@@ -40,6 +40,22 @@ jobs:
             corrected/topology-parts.json
             corrected/topology-continuations.json
             corrected/lane-transition-candidates.json
+      - name: Generate standalone pilot index
+        run: |
+          PYTHONPATH=builder python - <<'PY'
+          import json, pathlib, time
+          from plan import LON0, LAT0, KX, KY, T
+          root = pathlib.Path('corrected')
+          tiles = []
+          for f in sorted((root/'t').glob('*.bin.gz')):
+              x,z = map(int,f.name[:-7].split('_'))
+              tiles.append([x,z,f.stat().st_size])
+          nets = sorted(f.name[:-8] for f in (root/'n').glob('*.json.gz'))
+          assert tiles and nets, 'Missing pilot tiles'
+          idx = dict(v=2,format='MK3Q',lon0=LON0,lat0=LAT0,kx=KX,ky=KY,T=T,region='experimental-pilot',built=time.strftime('%Y-%m-%d'),credit='© OpenStreetMap contributors · Overture Maps Foundation · Ville de Montréal (CC BY 4.0)',tiles=tiles,net=nets)
+          (root/'index.json').write_text(json.dumps(idx))
+          print('Pilot index:',len(tiles),'mesh tiles,',len(nets),'network tiles')
+          PY
       - name: Package corrected pilot tiles
         if: success()
         uses: actions/upload-artifact@v4
