@@ -1,0 +1,52 @@
+name: Centerline correction experiment
+on:
+  push:
+    branches: [dev/map-accuracy]
+    paths: ['.github/workflows/map-accuracy-experiment.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r builder/requirements.txt
+      - name: Fetch pinned pilot inputs
+        run: |
+          git fetch --depth 1 origin 47861117fed0ab163fdcf0d0272d0d33227e29d5
+          git worktree add --detach sample FETCH_HEAD
+      - name: Build controlled comparison
+        run: |
+          read latlon TL < sample/AREA.txt
+          python builder/build.py sample/data baseline --tiles="$TL" --pad 0 > baseline.log
+          MAPKOON_PRESERVE_CENTERLINE=1 python builder/build.py sample/data corrected --tiles="$TL" --pad 0 > corrected.log
+          grep -E 'highway pieces widened|checks' baseline.log corrected.log
+      - name: Audit and compare
+        run: |
+          python builder/audit_network.py sample/data baseline baseline-report.json
+          python builder/audit_network.py sample/data corrected corrected-report.json
+          python - <<'PY'
+          import json
+          a,b=[json.load(open(f+'-report.json')) for f in ('baseline','corrected')]
+          aa={r['id']:r for r in a['results']}
+          bb={r['id']:r for r in b['results']}
+          print('Road IDs added:',len(bb.keys()-aa.keys()),'removed:',len(aa.keys()-bb.keys()))
+          for k in sorted(aa.keys() & bb.keys()):
+              x,y=aa[k],bb[k]
+              p,q=x.get('source_max_m'),y.get('source_max_m')
+              if p is not None and q is not None and abs(p-q)>.1:
+                  print(k,'source deviation m:',p,'->',q,'location:',y.get('location'))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: centerline-experiment
+          path: |
+            *-report.json
+            baseline.log
+            corrected.log
