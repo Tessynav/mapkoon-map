@@ -46,7 +46,7 @@ def main():
     a,b,out=map(Path,sys.argv[1:4]);out.mkdir(exist_ok=True)
     idx=json.loads((b/'index.json').read_text())
     owned={(x,z) for x,z,_ in idx['tiles']}
-    rows=json.loads((b/'reference-changes.json').read_text())
+    rows=json.loads((b/'reference-changes.json').read_text()) if (b/'reference-changes.json').exists() else [dict(lat=45.4578,lon=-73.5431)]
     report=[]
     for r in rows:
         x=(r['lon']-LON0)*KX;z=(LAT0-r['lat'])*KY
