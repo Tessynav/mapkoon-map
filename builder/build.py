@@ -2239,6 +2239,13 @@ NT = {}; NET = []
 for k, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
     rec = {'g': rd['id'], 'c': rd['cls'], 's': rd['sub'] or '', 'w': rd['w'], 'ow': 1 if rd['ow'] else 0, 'ln': lanes_dir(rd),
            'p': [round(float(v), 2) for xy in pts for v in xy], 'h': [round(float(v), 2) for v in h]}
+    # Optional per-vertex width profile: same geometry used by asphalt and paint.
+    # Older navigation clients ignore this additive field.
+    if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
+        widths = [round(float(v), 2) for v in WJ[k]]
+        assert len(widths) == len(pts) and all(math.isfinite(v) and v > 0 for v in widths)
+        if max(widths)-min(widths) > 0.05:
+            rec['wp'] = widths
     # a road goes in every owned tile it passes through, so the car always finds the roads around it
     tks = {tile_of(x, z) for x, z in pts}
     mine = [t for t in tks if owned(t)]
