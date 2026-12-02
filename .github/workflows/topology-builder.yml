@@ -5,6 +5,7 @@ on:
     paths:
       - 'builder/build.py'
       - 'builder/road_topology.py'
+      - 'builder/lane_transition.py'
       - '.github/workflows/topology-builder.yml'
   workflow_dispatch:
 permissions:
@@ -28,7 +29,7 @@ jobs:
           git worktree add --detach sample FETCH_HEAD
           read latlon TL < sample/AREA.txt
           MAPKOON_TOPOLOGY_AUDIT=1 MAPKOON_PRESERVE_CENTERLINE=1 MAPKOON_PRESERVE_VERTICES=1 python builder/build.py sample/data corrected --tiles="$TL" --pad 0 > build.log 2>&1 || { tail -100 build.log; exit 1; }
-          grep -E 'topology audit:|topology continuation audit:|lane side hypotheses:|mapped lane transition candidates:|connector disagreement:' build.log
+          grep -E 'width seam audit:|topology audit:|topology continuation audit:|lane side hypotheses:|mapped lane transition candidates:|connector disagreement:' build.log
           python builder/audit_network.py sample/data corrected report.json
       - uses: actions/upload-artifact@v4
         if: always()
