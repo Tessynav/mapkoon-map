@@ -1,5 +1,5 @@
 import unittest
-from lane_transition import transition
+from lane_transition import transition, candidate_side
 
 class LaneTransitions(unittest.TestCase):
     def test_counts_and_continuity(self):
@@ -26,6 +26,16 @@ class LaneTransitions(unittest.TestCase):
     def test_unknown_side(self):
         with self.assertRaises(ValueError):
             transition(1,2,None,100,50)
+
+    def test_ramp_side(self):
+        self.assertEqual(candidate_side((1,0),[(1,0.3)]),"left")
+        self.assertEqual(candidate_side((1,0),[(-1,-0.3)]),"right")
+        self.assertEqual(candidate_side((0,1),[(0.3,1)]),"right")
+        self.assertIsNone(candidate_side((1,0),[(1,.3),(1,-.3)]))
+        self.assertIsNone(candidate_side((1,0),[(1,0)]))
+        self.assertIsNone(candidate_side((1,0),[(0,1)]))
+        self.assertIsNone(candidate_side((1,0),[]))
+        self.assertIsNone(candidate_side((0,0),[(1,.3)]))
 
 if __name__=="__main__":
     unittest.main()
