@@ -83,3 +83,27 @@ def anchored_transition(before_widths, after_widths, side, length, distance, edg
                            bounds=sorted((edge,end)),through=i<min(len(a),len(b))))
         edge=end
     return result
+
+
+def seam_lane_centers(count_a, count_b, seam_width, side):
+    """Experimental common cross section, rightmost-zero indexing.
+    At the seam only through slots occupy width; added/dropped slots
+    collapse at the changing edge. Does not move the source centerline.
+    Returns offsets positive left, and lane widths, for each road.
+    """
+    if not all(isinstance(n,int) and n>0 for n in (count_a,count_b)):
+        raise ValueError('invalid lane counts')
+    if side not in ('left','right') or not math.isfinite(seam_width) or seam_width<=0:
+        raise ValueError('invalid seam geometry')
+    n=min(count_a,count_b)
+    def section(count):
+        extra=count-n
+        widths=([0.]*extra+[seam_width/n]*n if side=='right'
+                else [seam_width/n]*n+[0.]*extra)
+        edge=-seam_width/2
+        result=[]
+        for w in widths:
+            result.append((edge+w/2,w))
+            edge+=w
+        return result
+    return section(count_a),section(count_b)
