@@ -303,7 +303,14 @@ def profile(rd):
         xy = np.asarray(g.coords, dtype=float)[:, :2]
         vertices = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
         # Keep source corners, avoiding near-duplicate samples and zero-length edges.
-        ss = np.sort(np.r_[ss, np.clip(vertices, 0, L)])
+        vertices = np.clip(vertices, 0, L)
+        # Source vertices take priority over nearby regular samples. Avoid tiny
+        # artificial edges whose centimetre quantization exaggerates grades.
+        nearest = np.searchsorted(vertices, ss)
+        left = vertices[np.maximum(nearest - 1, 0)]
+        right = vertices[np.minimum(nearest, len(vertices) - 1)]
+        ss = ss[np.minimum(abs(ss-left), abs(ss-right)) >= 0.25]
+        ss = np.sort(np.r_[ss, vertices])
         ss = ss[np.r_[True, np.diff(ss) > 1e-6]]
         ss[-1] = L
         n = len(ss)
@@ -529,7 +536,7 @@ def joint_w(i, k):
     # (Nov 30, week plan: at a ramp joining a highway the ramp "carried on" into the highway, so both widened toward each
     # other's width: a 15 m block wider than the road on both sides. A ramp and a highway never take each other's width)
     if (roads[i]['sub'] == 'link') != (roads[j]['sub'] == 'link'): return roads[i]['w']
-    if roads[i]['sub'] != 'link' and abs(roads[i]['w'] - roads[j]['w']) >= 1.5 and roads[i]['cls'] in ('motorway', 'trunk', 'primary') and roads[i]['ow'] and straightness(i, j) >= 0.97 and any(roads[m]['sub'] == 'link' for m in END_AT[ENDS[i][k]] if m not in (i, j)):
+    if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') != '1' and roads[i]['sub'] != 'link' and abs(roads[i]['w'] - roads[j]['w']) >= 1.5 and roads[i]['cls'] in ('motorway', 'trunk', 'primary') and roads[i]['ow'] and straightness(i, j) >= 0.97 and any(roads[m]['sub'] == 'link' for m in END_AT[ENDS[i][k]] if m not in (i, j)):
         return roads[i]['w']                                   # (a lane added/dropped where a ramp joins: see RAMPSIDE)
     cc = cont(j, kj)
     return (roads[j]['w'] + roads[cc[0]]['w']) / 2 if cc is not None else roads[j]['w']
