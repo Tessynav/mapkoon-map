@@ -275,7 +275,16 @@ STEP = 4.0; RAMP = 90.0; LH = 6.5   # sampling (m), ramp length (m), height per 
 def profile(rd):
     """points every few metres along the road and the deck height at each (levels from the data, smoothed into ramps)"""
     g = rd['g']; L = g.length; n = max(2, int(L / STEP) + 1)
-    ss = np.linspace(0, L, n); pts = np.array([g.interpolate(s).coords[0] for s in ss])
+    ss = np.linspace(0, L, n)
+    if os.environ.get('MAPKOON_PRESERVE_VERTICES') == '1':
+        xy = np.asarray(g.coords, dtype=float)[:, :2]
+        vertices = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+        # Keep source corners, avoiding near-duplicate samples and zero-length edges.
+        ss = np.sort(np.r_[ss, np.clip(vertices, 0, L)])
+        ss = ss[np.r_[True, np.diff(ss) > 1e-6]]
+        ss[-1] = L
+        n = len(ss)
+    pts = np.array([g.interpolate(s).coords[0] for s in ss])
     lvl = np.zeros(n)
     for rule in rd['lv']:
         v = rule.get('value') or 0; bt = rule.get('between') or [0, 1]
