@@ -572,7 +572,14 @@ for i, (rd, (ss, pts, lvl)) in enumerate(zip(roads, prof)):
     W = rd['w']; L = ss[-1]; T_ = min(60.0, L / 2) or 1.0; v = np.full(len(ss), float(W))
     if len(ss) >= 2 and rd['sub'] not in ('driveway', 'parking_aisle'):
         w0, w1 = joint_w(i, 0), joint_w(i, 1)
-        v += np.where(ss < T_, (w0 - W) * (1 - ss / T_), 0.0) + np.where(L - ss < T_, (w1 - W) * (1 - (L - ss) / T_), 0.0)
+        if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
+            # Smoothstep taper: zero width derivative at both ends, avoiding
+            # abrupt changes in edge direction at the seam and taper end.
+            u0 = np.clip(1 - ss / T_, 0., 1.)
+            u1 = np.clip(1 - (L - ss) / T_, 0., 1.)
+            v += (w0 - W) * u0*u0*(3-2*u0) + (w1 - W) * u1*u1*(3-2*u1)
+        else:
+            v += np.where(ss < T_, (w0 - W) * (1 - ss / T_), 0.0) + np.where(L - ss < T_, (w1 - W) * (1 - (L - ss) / T_), 0.0)
     WJ.append(v)
 if TOPOLOGY_AUDIT and os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
     seam_checks = []
