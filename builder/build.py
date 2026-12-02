@@ -986,7 +986,26 @@ if rails:
             if abs(pts[i, 0] - landmarks.TOWER_X) < 10 and h[i] > 5: offs.append((float(pts[i, 1] - cz), rd['w'] / 2))   # (across the bridge, + = south side; and half the deck width)
     print('champlain cables', landmarks.champlain(layer, tile_of, rails, offs), 'decks', [(round(o, 1), w) for o, w in offs])
 print('merging road shapes...', flush=True)
-road_u = unary_union(flat_parts['road']); drive_u = unary_union(flat_parts['drive']).difference(road_u)
+road_u = unary_union(flat_parts['road'])
+# Isolated polygon-first experiment: replace generated ground asphalt only
+# inside explicit, fully reviewed reference coverage windows.
+if os.environ.get('MAPKOON_POLYGON_ASPHALT') == '1':
+    import city as _city
+    windows=json.loads(os.environ['MAPKOON_POLYGON_WINDOWS'])
+    for west,south,east,north in windows:
+        region=box((west-LON0)*KX,(LAT0-north)*KY,(east-LON0)*KX,(LAT0-south)*KY)
+        reference=_city.load(os.path.join(D,'city.json.gz'),region.bounds)
+        if reference is None or reference.is_empty: raise ValueError('Missing municipal asphalt reference')
+        reference=reference.intersection(region)
+        # Avoid replacing bridge approaches and grade-separated corridors.
+        protected=unary_union([LineString(p).buffer(float(rd['w'])/2+5) for rd,(_,p,_),h in zip(roads,prof,H) if np.max(h)>.15])
+        interior=region.buffer(-5).difference(protected)
+        target=reference.intersection(interior)
+        if target.is_empty: raise ValueError('No usable reference asphalt in window')
+        old=road_u.intersection(interior)
+        print('polygon asphalt audit:',json.dumps(dict(added_m2=target.difference(old).area,removed_m2=old.difference(target).area)),flush=True)
+        road_u=road_u.difference(interior).union(target)
+drive_u = unary_union(flat_parts['drive']).difference(road_u)
 flat_poly(road_u, 0.06, ASPH, 'road'); flat_poly(drive_u, 0.055, [70, 73, 80], 'road')
 # piers: the first spot near each one that is clear of the roads below
 from shapely.prepared import prep
