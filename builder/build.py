@@ -1012,9 +1012,10 @@ if os.environ.get('MAPKOON_POLYGON_ASPHALT') == '1':
             line=LineString(p).intersection(interior)
             if line.length<1: continue
             checked+=1
-            uncovered=line.difference(reference.buffer(.25)).length
+            uncovered_geometry=line.difference(reference.buffer(.25))
+            uncovered=uncovered_geometry.length
             if uncovered>max(.5,.02*line.length):
-                missing.append(LineString(p).buffer(float(rd['w'])/2+5))
+                missing.append(uncovered_geometry.buffer(float(rd['w'])/2+10))
                 mid=line.interpolate(.5,normalized=True)
                 print('polygon protected corridor:',json.dumps(dict(road=rd['id'],name=rd.get('nm',''),cls=rd['cls'],length_m=line.length,uncovered_m=uncovered,lat=LAT0-mid.y/KY,lon=LON0+mid.x/KX)),flush=True)
         if missing:
