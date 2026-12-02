@@ -2,7 +2,7 @@ name: Reference asphalt comparison
 on:
   push:
     branches: [dev/map-accuracy]
-    paths: ['.github/workflows/reference-asphalt.yml']
+    paths: ['.github/workflows/reference-asphalt.yml', 'builder/build.py', 'builder/city.py']
   workflow_dispatch:
 permissions:
   contents: write
@@ -35,7 +35,8 @@ jobs:
           export MAPKOON_PRESERVE_CENTERLINE=1 MAPKOON_PRESERVE_VERTICES=1
           python builder/build.py data baseline --tiles="$TL" --pad 0 > baseline.log 2>&1 || { tail -100 baseline.log; exit 1; }
           MAPKOON_REFERENCE_ASPHALT=1 python builder/build.py data corrected --tiles="$TL" --pad 0 > corrected.log 2>&1 || { tail -100 corrected.log; exit 1; }
-          grep 'reference asphalt roads:' corrected.log
+          grep -E 'reference asphalt roads:|reference change:' corrected.log
+          python -c "import json; r=json.load(open('corrected/reference-changes.json')); assert any(x['max_edge_change_m']>0.1 for x in r), 'No meaningful edge displacement'"
           grep -Eq 'reference asphalt roads: [1-9][0-9]*' corrected.log
       - name: Package comparison
         run: |
