@@ -598,6 +598,25 @@ if TOPOLOGY_AUDIT and os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
     worst = max((v['width_delta'] for v in seam_checks), default=0.)
     print('width seam audit:', len(seam_checks), 'connections; max mismatch', worst, flush=True)
     assert seam_checks and worst < 0.001, 'Width seam regression'
+if TOPOLOGY_AUDIT and os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
+    # Measure physical lane-center gaps at hypothesized one-way continuations.
+    lane_seams = []
+    for link in lane_links:
+        i,j = by_id[link['a']],by_id[link['b']]
+        a,b = link['lanes_a'],link['lanes_b']
+        pa,pb = prof[i][1][-1],prof[j][1][0]
+        da,db = -end_dir(i,1),end_dir(j,0)
+        na,nb = np.array([da[1],-da[0]]),np.array([db[1],-db[0]])
+        wa,wb = float(WJ[i][-1]),float(WJ[j][0])
+        gaps = []
+        for x,y in link['links']:
+            ca = pa+na*((x+.5)*wa/a-wa/2)
+            cb = pb+nb*((y+.5)*wb/b-wb/2)
+            gaps.append(round(float(np.linalg.norm(ca-cb)),3))
+        lane_seams.append(dict(a=link['a'],b=link['b'],side=link['side'],gaps_m=gaps))
+    with open(os.path.join(OUT,'lane-seam-audit.json'),'w') as f:
+        json.dump(lane_seams,f)
+    print('lane seam audit:',len(lane_seams),'hypotheses; maximum gap m',max((g for v in lane_seams for g in v['gaps_m']),default=0.),flush=True)
 print('road pieces with a tapered width', sum(1 for v, rd in zip(WJ, roads) if np.ptp(v) > 0.05), flush=True)
 
 # (Nov 30, week plan, Mazen + Codriver's picture: "merging between 3 lanes and 2 lanes feels not right") where a highway
