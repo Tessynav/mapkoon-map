@@ -674,6 +674,37 @@ def taper_poly(pts, wj, flat0=False, flat1=False):
 
 
 
+# Experimental reference-based asphalt. Preserve junction endpoints and
+# elevated roads; only interpolate within densely measured curb sections.
+CURB_OFFSETS = {}
+if os.environ.get('MAPKOON_REFERENCE_ASPHALT') == '1':
+    for i,(rd,(ss,pts,lvl),h,wj) in enumerate(zip(roads,prof,H,WJ)):
+        sections = np.asarray(rd.get('curb_sections',[]),dtype=float)
+        if len(sections)<3 or np.max(h)>0.15 or rd.get('sub')=='link': continue
+        if np.max(np.diff(sections[:,0]))>10.1: continue
+        if np.max(np.abs(sections[:,1]+sections[:,2]-rd['w']))>max(2.,rd['w']*.25): continue
+        lo,hi=sections[0,0],sections[-1,0]
+        blend=np.clip(np.minimum(ss-lo,hi-ss)/10.,0.,1.)
+        blend=blend*blend*(3.-2.*blend)
+        left=np.interp(ss,sections[:,0],sections[:,2])
+        right=np.interp(ss,sections[:,0],sections[:,1])
+        CURB_OFFSETS[i]=(wj/2*(1-blend)+left*blend,wj/2*(1-blend)+right*blend)
+    print('reference asphalt roads:',len(CURB_OFFSETS),flush=True)
+
+def reference_poly(i,pts,wj,ix=None,flat0=False,flat1=False):
+    if i not in CURB_OFFSETS:
+        return taper_poly(pts,wj,flat0,flat1)
+    a,b=CURB_OFFSETS[i]
+    if ix is not None: a,b=a[ix],b[ix]
+    d=np.gradient(pts,axis=0)
+    d/=np.linalg.norm(d,axis=1)[:,None]+1e-9
+    normal=np.column_stack([-d[:,1],d[:,0]])
+    A,B=pts+normal*a[:,None],pts-normal*b[:,None]
+    parts=[Polygon([A[k],A[k+1],B[k+1],B[k]]).buffer(0) for k in range(len(pts)-1)]
+    if not flat0: parts.append(Point(pts[0]).buffer(float(wj[0])/2,quad_segs=3))
+    if not flat1: parts.append(Point(pts[-1]).buffer(float(wj[-1])/2,quad_segs=3))
+    return unary_union(parts)
+
 PIERS = []
 
 
@@ -775,7 +806,7 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
             cur = []
     if len(cur) > 1: runs.append(cur)
     for ix in runs:
-        flat_parts['drive' if rd['sub'] in ('driveway', 'parking_aisle', 'alley') else 'road'].append(taper_poly(pts[ix], wj[ix], ix[0] == 0 and (_ri, 0) in FLATEND, ix[-1] == len(ss) - 1 and (_ri, 1) in FLATEND))
+        flat_parts['drive' if rd['sub'] in ('driveway', 'parking_aisle', 'alley') else 'road'].append(reference_poly(_ri, pts[ix], wj[ix], ix, ix[0] == 0 and (_ri, 0) in FLATEND, ix[-1] == len(ss) - 1 and (_ri, 1) in FLATEND))
         if rd['sub'] not in ('driveway', 'parking_aisle', 'alley') and rd['cls'] not in ('service', 'living_street', 'unknown'):
             GROUND_PIECES.append((rd['cls'], rd['sub'], pts[ix], wj[ix]))
     # lifted pieces (with a little overlap into the ground pieces)
@@ -1133,7 +1164,7 @@ RANK = {'motorway': 9, 'trunk': 8, 'primary': 7, 'secondary': 6, 'tertiary': 5, 
 SURF = []; SURF_I = []
 for i, (rd, (ss, pts, lvl)) in enumerate(zip(roads, prof)):
     if len(pts) < 2: continue
-    SURF.append(LineString(pts).buffer(0.5, cap_style='flat').union(taper_poly(pts, WJ[i]).buffer(-0.15))); SURF_I.append(i)
+    SURF.append(LineString(pts).buffer(0.5, cap_style='flat').union(reference_poly(i, pts, WJ[i]).buffer(-0.15))); SURF_I.append(i)
 SURF_T = STRtree(SURF)
 PLINE = [LineString(p) if len(p) >= 2 else None for (_, p, _) in prof]
 PAINT = []   # (road, painted solid line, height): for the check below
