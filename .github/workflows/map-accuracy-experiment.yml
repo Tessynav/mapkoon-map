@@ -1,4 +1,4 @@
-name: Source vertex preservation experiment
+name: Elevation and tile complexity diagnostics
 on:
   push:
     branches: [dev/map-accuracy]
@@ -36,6 +36,28 @@ jobs:
           aa={r['id']:r for r in a['results']}
           bb={r['id']:r for r in b['results']}
           print('Road IDs added:',len(bb.keys()-aa.keys()),'removed:',len(aa.keys()-bb.keys()))
+          import gzip, struct
+          from pathlib import Path
+          for folder, report in [('baseline',a),('corrected',b)]:
+              print(folder, 'flagged roads:', [r for r in report['results'] if r['flags']])
+              for pattern in ('t/*.bin.gz','n/*.json.gz'):
+                  files=list(Path(folder).glob(pattern))
+                  sizes=[f.stat().st_size for f in files]
+                  print(folder,pattern,'files',len(files),'compressed bytes',sum(sizes),'largest',max(sizes,default=0))
+              seen={}
+              for f in Path(folder).glob('n/*.json.gz'):
+                  for road in json.loads(gzip.decompress(f.read_bytes()))['roads']:
+                      seen[road['g']]=road
+              print(folder,'unique network vertices',sum(len(r['h']) for r in seen.values()))
+              for r in report['results']:
+                  if 'grade_gt_12pct' not in r['flags']: continue
+                  road=seen[r['id']]
+                  import math
+                  pts=list(zip(road['p'][::2],road['p'][1::2]))
+                  for i,(p,q,h,j) in enumerate(zip(pts,pts[1:],road['h'],road['h'][1:])):
+                      d=math.dist(p,q)
+                      if d>.01 and abs(j-h)/d>.12:
+                          print('steep edge',r['id'],i,'distance',d,'rise',j-h,'points',p,q)
           for k in sorted(aa.keys() & bb.keys()):
               x,y=aa[k],bb[k]
               p,q=x.get('source_max_m'),y.get('source_max_m')
@@ -45,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: vertex-experiment
+          name: elevation-complexity-diagnostics
           path: |
             *-report.json
             baseline.log
