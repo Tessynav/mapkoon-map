@@ -464,6 +464,31 @@ def cont(i, k):
     return best
 
 
+# Compare coordinate-only continuation against source-backed endpoint identities.
+# Audit only: interior connectors and unresolved endpoints are not treated as disconnections.
+if TOPOLOGY_AUDIT:
+    endpoint_keys = defaultdict(set)
+    for rid, connectors in topology_parts:
+        for key, at in connectors:
+            if at in (0., 1.):
+                endpoint_keys[(rid, int(at))].add(key)
+    topology_continuations = []
+    for i, rd in enumerate(roads):
+        for k in (0, 1):
+            c = cont(i, k)
+            if c is None: continue
+            j, kj = c
+            left = endpoint_keys[(rd['id'], k)]
+            right = endpoint_keys[(roads[j]['id'], kj)]
+            status = 'shared' if left & right else ('different' if left and right else 'unknown')
+            topology_continuations.append(dict(a=rd['id'], a_end=k, b=roads[j]['id'], b_end=kj,
+                status=status, height_delta=abs(float(H[i][0 if k==0 else -1])-float(H[j][0 if kj==0 else -1])),
+                lanes_a=rd.get('ln',0), lanes_b=roads[j].get('ln',0), oneway_a=rd['ow'], oneway_b=roads[j]['ow']))
+    from collections import Counter
+    print('topology continuation audit:', dict(Counter(v['status'] for v in topology_continuations)), flush=True)
+    with open(os.path.join(OUT,'topology-continuations.json'),'w') as f:
+        json.dump(topology_continuations,f)
+
 def joint_w(i, k):
     c = cont(i, k)
     if c is None: return roads[i]['w']
