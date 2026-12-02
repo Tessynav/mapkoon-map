@@ -463,6 +463,7 @@ print('road pieces with a tapered width', sum(1 for v, rd in zip(WJ, roads) if n
 NSHIFT = 0; FLATEND = set()
 try:
     for i, rd in enumerate(roads):
+        if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1': break
         if rd['cls'] not in ('motorway', 'trunk', 'primary') or rd['sub'] == 'link' or not rd['ow']: continue
         ss, pts, lvl = prof[i]
         if len(ss) < 3: continue
