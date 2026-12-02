@@ -1,0 +1,32 @@
+name: Real map accuracy audit
+on:
+  push:
+    branches: [dev/map-accuracy]
+    paths: ['.github/workflows/map-accuracy-real.yml', 'builder/audit_network.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'shapely>=2,<3' numpy
+      - name: Fetch existing real test data
+        run: |
+          git fetch --depth 1 origin test-tiles
+          git worktree add --detach sample FETCH_HEAD
+          cat sample/AREA.txt
+          git -C sample rev-parse HEAD
+      - name: Audit both existing builds
+        run: |
+          python builder/audit_network.py sample/data sample/before before-report.json
+          python builder/audit_network.py sample/data sample/after after-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: map-accuracy-reports
+          path: '*-report.json'
