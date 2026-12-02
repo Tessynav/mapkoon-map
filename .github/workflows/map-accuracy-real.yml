@@ -26,6 +26,18 @@ jobs:
         run: |
           python builder/audit_network.py sample/data sample/before before-report.json
           python builder/audit_network.py sample/data sample/after after-report.json
+      - name: Print ranked findings and reference coverage
+        run: |
+          python - <<'PY'
+          import json, collections
+          for f in ('before-report.json','after-report.json'):
+              d=json.load(open(f))
+              print(f, 'reference coverage:', dict(collections.Counter(r.get('municipal_reference','unknown') for r in d['results'])))
+              for flag,metric in [('source_deviation_gt_1m','source_max_m'),('grade_gt_12pct','max_grade'),('municipal_coverage_or_alignment_review','municipal_centerline_inside_fraction')]:
+                  rows=[r for r in d['results'] if flag in r['flags']]
+                  rows.sort(key=lambda r:r.get(metric) or 0,reverse=flag!='municipal_coverage_or_alignment_review')
+                  for r in rows[:30]: print(flag,json.dumps(r))
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: map-accuracy-reports
