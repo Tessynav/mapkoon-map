@@ -1,5 +1,5 @@
 import unittest
-from road_topology import inventory, part_connectors, endpoint_index
+from road_topology import inventory, part_connectors, endpoint_index, projected_fraction
 
 class TopologyTests(unittest.TestCase):
     def test_shared_and_interior(self):
@@ -35,3 +35,15 @@ class TopologyTests(unittest.TestCase):
         p=part_connectors("bridge",[],0,.5)
         q=part_connectors("ground",[],.5,1)
         self.assertFalse(set(k for k,a in p)&set(k for k,a in q))
+
+    def test_projected_fraction(self):
+        from pyproj import Geod
+        geo=[(-73.6,45.4),(-73.5,45.4),(-73.5,45.5)]
+        planar=[(0,0),(100,0),(100,200)]
+        g=Geod(ellps="WGS84")
+        a=g.inv(*geo[0],*geo[1])[2]
+        b=g.inv(*geo[1],*geo[2])[2]
+        self.assertAlmostEqual(projected_fraction(a/(a+b),geo,planar),1/3)
+        self.assertAlmostEqual(projected_fraction((a+b/2)/(a+b),geo,planar),2/3)
+        self.assertEqual(projected_fraction(0,geo,planar),0)
+        self.assertEqual(projected_fraction(1,geo,planar),1)
