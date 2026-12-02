@@ -53,13 +53,16 @@ def main():
         if (int(np.floor(x/T)),int(np.floor(z/T))) not in owned:continue
         if len(report)>=5:break
         region=box(x-60,z-60,x+60,z+60)
+        if 'road' not in r:
+            region=box((-73.5440-LON0)*KX,(LAT0-45.4584)*KY,(-73.5422-LON0)*KX,(LAT0-45.4572)*KY)
+        xmin,zmin,xmax,zmax=region.bounds
         before,after=ground(a,region),ground(b,region)
         added=after.difference(before);removed=before.difference(after)
         common=before.intersection(after)
         row=dict(r,added_m2=added.area,removed_m2=removed.area,before_m2=before.area,after_m2=after.area)
         report.append(row)
         picture=svg_shape(common,'#50565d')+svg_shape(added,'#35d07f')+svg_shape(removed,'#ff5964')
-        (out/f'location-{len(report)}.svg').write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x-60} {z-60} 120 120" width="720" height="720"><rect x="{x-60}" y="{z-60}" width="120" height="120" fill="#d9ded6"/>{picture}</svg>')
+        (out/f'location-{len(report)}.svg').write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{xmin} {zmin} {xmax-xmin} {zmax-zmin}" width="720" height="720"><rect x="{xmin}" y="{zmin}" width="{xmax-xmin}" height="{zmax-zmin}" fill="#d9ded6"/>{picture}</svg>')
         print('mesh comparison:',json.dumps(row),flush=True)
     (out/'report.json').write_text(json.dumps(report,indent=2))
     assert report
