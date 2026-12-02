@@ -690,6 +690,18 @@ if os.environ.get('MAPKOON_REFERENCE_ASPHALT') == '1':
         right=np.interp(ss,sections[:,0],sections[:,1])
         CURB_OFFSETS[i]=(wj/2*(1-blend)+left*blend,wj/2*(1-blend)+right*blend)
     print('reference asphalt roads:',len(CURB_OFFSETS),flush=True)
+    reference_changes=[]
+    for i,(left,right) in CURB_OFFSETS.items():
+        ss,pts,_=prof[i]
+        delta=np.maximum(np.abs(left-WJ[i]/2),np.abs(right-WJ[i]/2))
+        k=int(np.argmax(delta))
+        x,z=pts[k]
+        reference_changes.append(dict(road=roads[i]['id'],name=roads[i].get('name',''),lat=LAT0-float(z)/KY,lon=LON0+float(x)/KX,max_edge_change_m=float(delta[k]),length_m=float(ss[-1]),changed_length_m=float(np.sum(np.diff(ss)*(np.maximum(delta[:-1],delta[1:])>.1)))))
+    reference_changes.sort(key=lambda r:r['max_edge_change_m'],reverse=True)
+    os.makedirs(OUT,exist_ok=True)
+    with open(os.path.join(OUT,'reference-changes.json'),'w') as f: json.dump(reference_changes,f,indent=2)
+    for row in reference_changes[:10]: print('reference change:',json.dumps(row),flush=True)
+
 
 def reference_poly(i,pts,wj,ix=None,flat0=False,flat1=False):
     if i not in CURB_OFFSETS:
