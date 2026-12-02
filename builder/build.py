@@ -516,6 +516,21 @@ if TOPOLOGY_AUDIT:
                 ramps.append((float(d[0]),-float(d[1])))
         d = -end_dir(i,1)
         v['side'] = candidate_side((float(d[0]),-float(d[1])),ramps)
+    # Export candidate lane correspondence without changing the rendered mesh.
+    # Slots are numbered from the unchanged edge, not from the road centre.
+    lane_links = []
+    for v in candidates:
+        side = v.get('side')
+        if side not in ('left','right'): continue
+        a,b = int(v['lanes_a']),int(v['lanes_b'])
+        def lane_index(slot,n):
+            return slot if side=='right' else n-1-slot
+        links = [[lane_index(slot,a),lane_index(slot,b)] for slot in range(min(a,b))]
+        lane_links.append(dict(a=v['a'],b=v['b'],side=side,
+            confidence='hypothesis',lanes_a=a,lanes_b=b,links=links))
+    with open(os.path.join(OUT,'lane-correspondence.json'),'w') as f:
+        json.dump(lane_links,f)
+    print('lane correspondence hypotheses:',len(lane_links),flush=True)
     from collections import Counter
     print('lane side hypotheses:', dict(Counter(str(v['side']) for v in candidates)), flush=True)
     print('mapped lane transition candidates:', len(candidates), flush=True)
