@@ -31,7 +31,7 @@ def metrics(points, source, heights, surface=None, step=5):
             if surface is not None else None)
     }
 
-def audit(data, site):
+def audit(data, site, municipal=None):
     sources = {}
     for r in json.loads((data/'segment.json').read_text()):
         if r.get('subtype') != 'road': continue
@@ -58,8 +58,11 @@ def audit(data, site):
         surface = None
         if max(h)<=.15 and (data/'city.json.gz').exists():
             # Load once for the complete input area, not once per road.
-            surface = municipal
+            surface = municipal if municipal is not None and municipal.intersects(LineString(pts).buffer(15)) else None
         m = metrics(pts,source,h,surface)
+        m['municipal_reference'] = 'nearby_partial_or_full' if surface is not None else 'unverified'
+        m['class'] = r.get('c')
+        m['location'] = [round(city.LON0 + pts[len(pts)//2][0]/city.KX, 6), round(city.LAT0 - pts[len(pts)//2][1]/city.KY, 6)]
         flags = []
         if source is None: flags.append('source_unavailable')
         elif m['source_max_m']>1: flags.append('source_deviation_gt_1m')
@@ -72,14 +75,12 @@ def audit(data, site):
     return {'roads':len(rows),'flag_counts':dict(Counter(f for r in rows for f in r['flags'])), 'results':rows}
 
 def main():
-    global municipal
     ap=argparse.ArgumentParser(description=__doc__)
     for name in ('data','site','report'): ap.add_argument(name,type=Path)
     a=ap.parse_args()
     municipal=city.load(str(a.data/'city.json.gz'))
-    report=audit(a.data,a.site)
+    report=audit(a.data,a.site,municipal)
     a.report.write_text(json.dumps(report,indent=2))
     print(json.dumps({k:v for k,v in report.items() if k!='results'},indent=2))
 
-municipal=None
 if __name__=='__main__': main()
