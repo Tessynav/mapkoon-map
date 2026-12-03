@@ -643,6 +643,8 @@ try:
             c = cont(i, k)
             if c is None: continue
             j, kj = c
+            # Keep elevated decks and approaches out of the ground-only experiment.
+            if VISUAL_MERGE and (np.max(np.abs(H[i])) > .15 or np.max(np.abs(H[j])) > .15): continue
             dw = rd['w'] - roads[j]['w']
             if dw < 1.5 or roads[j]['sub'] == 'link' or straightness(i, j) < 0.97: continue
             key = ENDS[i][k]
