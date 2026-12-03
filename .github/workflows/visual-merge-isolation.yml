@@ -1,0 +1,56 @@
+name: Visual merge isolation
+on:
+  push:
+    branches: [dev/map-accuracy]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r builder/requirements.txt
+      - name: Build paired pilot maps
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin 47861117fed0ab163fdcf0d0272d0d33227e29d5
+          git worktree add --detach sample FETCH_HEAD
+          read latlon TL < sample/AREA.txt
+          export MAPKOON_TOPOLOGY_AUDIT=1 MAPKOON_PRESERVE_CENTERLINE=1 MAPKOON_PRESERVE_VERTICES=1
+          MAPKOON_VISUAL_MERGE=0 python builder/build.py sample/data baseline --tiles="$TL" --pad 0 > baseline.log 2>&1 || { tail -100 baseline.log; exit 1; }
+          MAPKOON_VISUAL_MERGE=1 python builder/build.py sample/data experiment --tiles="$TL" --pad 0 > experiment.log 2>&1 || { tail -100 experiment.log; exit 1; }
+      - name: Verify navigation isolation and report mesh differences
+        run: |
+          python - <<'PY'
+          import pathlib, gzip, json, re
+          def files(root, folder):
+              return {p.name:p for p in (pathlib.Path(root)/folder).glob('*') if p.is_file()}
+          a,b=files('baseline','n'),files('experiment','n')
+          assert a and a.keys()==b.keys(), 'Navigation tile coverage changed'
+          changed=[k for k in a if gzip.decompress(a[k].read_bytes())!=gzip.decompress(b[k].read_bytes())]
+          x,y=files('baseline','t'),files('experiment','t')
+          assert x and x.keys()==y.keys(), 'Mesh tile coverage changed'
+          meshes=[k for k in x if x[k].read_bytes()!=y[k].read_bytes()]
+          log=pathlib.Path('experiment.log').read_text()
+          counts=re.findall(r'highway pieces widened on the ramp side (\d+)',log)
+          report=dict(navigation_tiles=len(a),changed_navigation=changed,mesh_tiles=len(x),changed_meshes=meshes,merge_count=int(counts[-1]) if counts else None)
+          pathlib.Path('visual-merge-report.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          assert not changed, 'Navigation regression'
+          assert report['merge_count'] and meshes, 'Experiment did not exercise visual correction'
+          assert 'ramp-side lanes skipped:' not in log, 'Merge correction raised an exception'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-merge-isolation-report
+          path: |
+            baseline.log
+            experiment.log
+            visual-merge-report.json
