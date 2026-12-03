@@ -323,6 +323,37 @@ def profile(rd):
 
 
 # heights at the road ends (connectors) are shared, so ramps on both sides of a junction meet: two passes
+# V4: round isolated ramp interiors before generating ANY road profile.
+# Keep junctions and crossing geometry unchanged; use the same centreline for
+# asphalt, markings, elevation and exported tracking network.
+from v4_geometry import round_corners
+from shapely.strtree import STRtree as RampTree
+_ramp_geoms = [rd['g'] for rd in roads]
+_ramp_tree = RampTree(_ramp_geoms)
+_ramp_rounded = 0
+for _i, _rd in enumerate(roads):
+    if _rd['sub'] != 'link' or _rd['cls'] not in ('motorway','trunk','primary'):
+        continue
+    _g = _rd['g']
+    if _g.geom_type != 'LineString' or len(_g.coords) < 3 or not _g.is_simple:
+        continue
+    # Avoid modifying ramps with interior connections or crossings.
+    _ends = Point(_g.coords[0]).buffer(.05).union(Point(_g.coords[-1]).buffer(.05))
+    if any(not _g.intersection(_ramp_geoms[_j]).difference(_ends).is_empty
+           for _j in _ramp_tree.query(_g, predicate='intersects') if _j != _i):
+        continue
+    _new = LineString(round_corners(_g.coords, max_deviation=.75))
+    if not _new.is_simple or _new.hausdorff_distance(_g) > .75:
+        continue
+    if _new.equals(_g):
+        continue
+    # No new intersections outside the existing endpoints.
+    if any(not _new.intersection(_ramp_geoms[_j]).difference(_ends).is_empty
+           for _j in _ramp_tree.query(_new, predicate='intersects') if _j != _i):
+        continue
+    _rd['g'] = _new
+    _ramp_rounded += 1
+print('V4 ramp interiors rounded:', _ramp_rounded, flush=True)
 prof = [profile(rd) for rd in roads]
 end_h = {}
 for rd, (ss, pts, lvl) in zip(roads, prof):
