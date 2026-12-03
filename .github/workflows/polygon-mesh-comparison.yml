@@ -17,7 +17,7 @@ jobs:
           python-version: '3.12'
       - run: pip install numpy shapely
       - run: |
-          git fetch --depth=1 origin fa58df9fec7c0ba2a12ef40b74efbb260ca6bed4
+          git fetch --depth=1 origin fc5724f9b007cfdf5c35e874f481795ac8ba644b
           git worktree add --detach sample FETCH_HEAD
           python builder/compare_asphalt.py sample/baseline sample/corrected mesh-diff
       - uses: actions/upload-artifact@v4
