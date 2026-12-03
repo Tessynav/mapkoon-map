@@ -1122,10 +1122,7 @@ try:
         k_ = len(rpolys); rpolys.append(taper_poly(P_, W_ + 2.0))
         curbs.append(taper_poly(P_, W_ + 0.6))
         if cls_ in WALKCLS and sub_ != 'link' and L_.length > 12:
-            # Follow the local road width through lane additions and drops.
-            # Flat ends prevent synthetic sidewalks wrapping across junctions.
-            outer_ = taper_poly(P_, W_ + 4.6, flat0=True, flat1=True) if VISUAL_MERGE else L_.buffer(hw_ + 2.3, cap_style='flat', quad_segs=2)
-            rings.append((k_, outer_.difference(curbs[-1])))
+            rings.append((k_, L_.buffer(hw_ + 2.3, cap_style='flat', quad_segs=2).difference(curbs[-1])))
     RT = STRtree(rpolys) if rpolys else None
     _cw = prep(CWALK) if (CWALK is not None and not CWALK.is_empty) else None
     _sw = prep(sw_u) if not sw_u.is_empty else None
