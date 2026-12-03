@@ -625,10 +625,17 @@ print('road pieces with a tapered width', sum(1 for v, rd in zip(WJ, roads) if n
 # The wider piece is shifted toward the ramp by half the width difference at that point (easing back over up to
 # 200 m), both pieces keep their own widths there and meet with square ends: the far edge runs straight and the
 # extra lane starts where the ramp comes in
+# Opt-in visual merge experiment; retain the exact pre-experiment navigation geometry.
+VISUAL_MERGE = os.environ.get('MAPKOON_VISUAL_MERGE') == '1'
+if VISUAL_MERGE:
+    assert os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1', 'Visual merge requires preserved navigation'
+    NAV_PROF = [(ss.copy(), pts.copy(), lvl) for ss, pts, lvl in prof]
+    NAV_WJ = [np.asarray(w).copy() for w in WJ]
+    NAV_H = [h.copy() for h in H]
 NSHIFT = 0; FLATEND = set()
 try:
     for i, rd in enumerate(roads):
-        if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1': break
+        if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1' and not VISUAL_MERGE: break
         if rd['cls'] not in ('motorway', 'trunk', 'primary') or rd['sub'] == 'link' or not rd['ow']: continue
         ss, pts, lvl = prof[i]
         if len(ss) < 3: continue
@@ -2369,13 +2376,13 @@ print('tiles', len(written), 'MB', round(tot / 1e6, 2), ('raw MB %.1f' % (totraw
 # ---------------------------------------------------------------- road network for the car (lane matching), one file per tile
 os.makedirs(os.path.join(OUT, 'n'), exist_ok=True)
 NT = {}; NET = []
-for k, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
+for k, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, NAV_PROF if VISUAL_MERGE else prof, NAV_H if VISUAL_MERGE else H)):
     rec = {'g': rd['id'], 'c': rd['cls'], 's': rd['sub'] or '', 'w': rd['w'], 'ow': 1 if rd['ow'] else 0, 'ln': lanes_dir(rd),
            'p': [round(float(v), 2) for xy in pts for v in xy], 'h': [round(float(v), 2) for v in h]}
     # Optional per-vertex width profile: same geometry used by asphalt and paint.
     # Older navigation clients ignore this additive field.
     if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
-        widths = [round(float(v), 2) for v in WJ[k]]
+        widths = [round(float(v), 2) for v in (NAV_WJ[k] if VISUAL_MERGE else WJ[k])]
         assert len(widths) == len(pts) and all(math.isfinite(v) and v > 0 for v in widths)
         if max(widths)-min(widths) > 0.05:
             rec['wp'] = widths
