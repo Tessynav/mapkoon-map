@@ -101,6 +101,11 @@ jobs:
                   'added_footprint_m2':round(r.difference(l).area*q*q,3),
                   'baseline_footprint_m2':round(l.area*q*q,3)}
           pathlib.Path('visual-walk-report.json').write_text(json.dumps(walk_report,indent=2))
+          # Material walk changes must be confined to tiles with changed road geometry.
+          material_walk={k for k,v in walk_report.items() if v['removed_footprint_m2']+v['added_footprint_m2']>=1.0}
+          outside=material_walk-set(layer_changes.get('road',[]))
+          assert not outside, f'Material walk changes outside modified road tiles: {sorted(outside)}'
+          print('Material walk changes:',json.dumps(sorted(material_walk)))
           print('Walk triangle differences:',json.dumps(walk_report))
           print('Layer changes:',json.dumps(layer_changes,indent=2))
           pathlib.Path('visual-layer-report.json').write_text(json.dumps(layer_changes,indent=2))
