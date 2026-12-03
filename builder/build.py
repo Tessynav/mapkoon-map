@@ -989,6 +989,7 @@ print('merging road shapes...', flush=True)
 road_u = unary_union(flat_parts['road'])
 # Isolated polygon-first experiment: replace generated ground asphalt only
 # inside explicit, fully reviewed reference coverage windows.
+POLYGON_REGIONS = []
 if os.environ.get('MAPKOON_POLYGON_ASPHALT') == '1':
     import city as _city
     windows=json.loads(os.environ['MAPKOON_POLYGON_WINDOWS'])
@@ -1026,6 +1027,7 @@ if os.environ.get('MAPKOON_POLYGON_ASPHALT') == '1':
         if target.is_empty: raise ValueError('No eligible reference asphalt after coverage safeguard')
         print('polygon asphalt audit:',json.dumps(dict(added_m2=target.difference(old).area,removed_m2=old.difference(target).area)),flush=True)
         road_u=road_u.difference(interior).union(target)
+        POLYGON_REGIONS.append(interior)
 drive_u = unary_union(flat_parts['drive']).difference(road_u)
 flat_poly(road_u, 0.06, ASPH, 'road'); flat_poly(drive_u, 0.055, [70, 73, 80], 'road')
 # piers: the first spot near each one that is clear of the roads below
@@ -1128,9 +1130,22 @@ try:
         for pp in (q.geoms if hasattr(q, 'geoms') else [q]):
             if pp.geom_type == 'Polygon' and pp.area > 6: keep.append(pp)
     g_ = unary_union(keep).difference(road_u) if keep else Polygon()
+    if POLYGON_REGIONS:
+        # Do not invent sidewalks from obsolete centerlines inside reconstructed areas.
+        g_=g_.difference(unary_union(POLYGON_REGIONS))
     if not g_.is_empty:
         flat_poly(g_, CURB_Y1, [198, 198, 192], 'walk'); curb_faces(g_.simplify(0.1), [232, 232, 228], 'walk'); NGWALK = round(g_.area)
     cu = unary_union(curbs).difference(road_u) if curbs else Polygon()
+    if POLYGON_REGIONS:
+        region_=unary_union(POLYGON_REGIONS)
+        # Buffer local final asphalt including context to avoid artificial window-edge curbs.
+        local_=road_u.intersection(region_.buffer(3))
+        edge_=local_.buffer(.3).difference(road_u).intersection(region_)
+        edge_=edge_.difference(drive_u)
+        for actual_ in (CWALK,CISL,sw_u):
+            if actual_ is not None and not actual_.is_empty: edge_=edge_.difference(actual_)
+        cu=cu.difference(region_).union(edge_)
+        print('polygon roadside audit:',json.dumps(dict(curbs_m2=edge_.area,synthetic_walk_overlap_m2=g_.intersection(region_).area)),flush=True)
     if not g_.is_empty and not cu.is_empty: cu = cu.difference(g_)
     if not cu.is_empty: flat_poly(cu, 0.065, [154, 158, 163], 'road'); NCURB = round(cu.area)
     print('curbs and sidewalks took %.0f s' % (_tm.time() - _t0), flush=True)
