@@ -72,3 +72,5 @@ jobs:
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:experimental-polygon-asphalt
 
 # Localized coverage protection experiment; preserve previous pinned snapshots.
+
+# Rebuild roadside alignment pilot.
