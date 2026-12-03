@@ -54,3 +54,12 @@ jobs:
             baseline.log
             experiment.log
             visual-merge-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visual-merge-paired-maps
+          path: |
+            baseline/t/
+            baseline/n/
+            experiment/t/
+            experiment/n/
+          if-no-files-found: error
