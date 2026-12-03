@@ -67,6 +67,9 @@ jobs:
           report=dict(navigation_tiles=len(a),changed_navigation=changed,mesh_tiles=len(x),changed_meshes=meshes,merge_count=int(counts[-1]) if counts else None)
           pathlib.Path('visual-merge-report.json').write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
+          unexpected=set(layer_changes)-{'road','paint','walk'}
+          assert not unexpected, f'Protected mesh layers changed: {sorted(unexpected)}'
+          assert layer_changes.get('road') and layer_changes.get('paint'), 'Expected road and paint changes missing'
           assert not changed, 'Navigation regression'
           assert report['merge_count'] and meshes, 'Experiment did not exercise visual correction'
           assert 'ramp-side lanes skipped:' not in log, 'Merge correction raised an exception'
