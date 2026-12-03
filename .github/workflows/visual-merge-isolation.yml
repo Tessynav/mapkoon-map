@@ -37,6 +37,31 @@ jobs:
           x,y=files('baseline','t'),files('experiment','t')
           assert x and x.keys()==y.keys(), 'Mesh tile coverage changed'
           meshes=[k for k in x if x[k].read_bytes()!=y[k].read_bytes()]
+          import struct, hashlib
+          def layers(path):
+              raw=gzip.decompress(path.read_bytes())
+              assert raw[:4]==b'MK3Q'
+              size=struct.unpack_from('<I',raw,4)[0]
+              hdr=json.loads(raw[8:8+size])
+              pos=8+size
+              out={}
+              for layer in hdr['layers']:
+                  nv,ni=layer['nv'],layer['ni']
+                  lengths=[6*nv,3*nv]+([4*nv] if layer['e'] else [])+[ni*(2 if layer['i16'] else 4)]
+                  start=pos
+                  for n in lengths:
+                      pos+=(n+3)//4*4
+                  out[layer['name']]=hashlib.sha256(json.dumps([hdr['o'],hdr['q'],layer],sort_keys=True).encode()+raw[start:pos]).hexdigest()
+              assert pos==len(raw), (path,pos,len(raw))
+              return out
+          layer_changes={}
+          for k in sorted(x):
+              left,right=layers(x[k]),layers(y[k])
+              for name in left.keys()|right.keys():
+                  if left.get(name)!=right.get(name):
+                      layer_changes.setdefault(name,[]).append(k)
+          print('Layer changes:',json.dumps(layer_changes,indent=2))
+          pathlib.Path('visual-layer-report.json').write_text(json.dumps(layer_changes,indent=2))
           log=pathlib.Path('experiment.log').read_text()
           counts=re.findall(r'highway pieces widened on the ramp side (\d+)',log)
           report=dict(navigation_tiles=len(a),changed_navigation=changed,mesh_tiles=len(x),changed_meshes=meshes,merge_count=int(counts[-1]) if counts else None)
@@ -54,6 +79,7 @@ jobs:
             baseline.log
             experiment.log
             visual-merge-report.json
+            visual-layer-report.json
       - uses: actions/upload-artifact@v4
         with:
           name: visual-merge-paired-maps
