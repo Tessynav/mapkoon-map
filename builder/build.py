@@ -1309,6 +1309,9 @@ def edge_covered(ri, x, z, y, t):
     return False
 
 
+POLYGON_PAINT_REGION = unary_union(POLYGON_REGIONS) if POLYGON_REGIONS else Polygon()
+POLYGON_PAINT_AUDIT = dict(checked=0, clipped=0, removed_m2=0.0)
+
 def dashes(pts, hh, off, dash, gap, half_w, col, ri=None, edge=False):
     """a painted line 'off' metres to the side of the centre, dashed (gap>0) or solid"""
     if len(pts) < 2: return
@@ -1335,7 +1338,20 @@ def dashes(pts, hh, off, dash, gap, half_w, col, ri=None, edge=False):
     def flush():
         if len(run) >= 2:
             P = np.column_stack([np.interp(run, seg_len, c[:, 0]), np.interp(run, seg_len, c[:, 1])])
-            Y = np.interp(run, seg_len, hh); offset_strip(P, Y, half_w, 0.09, col, 'paint')
+            Y = np.interp(run, seg_len, hh)
+            line_=LineString(P)
+            if not POLYGON_PAINT_REGION.is_empty and np.max(Y)<=.15 and line_.intersects(POLYGON_PAINT_REGION.buffer(half_w)):
+                footprint_=line_.buffer(half_w,cap_style='flat',join_style='mitre')
+                allowed_=footprint_.difference(POLYGON_PAINT_REGION).union(footprint_.intersection(POLYGON_PAINT_REGION).intersection(road_u))
+                POLYGON_PAINT_AUDIT['checked']+=1
+                loss_=footprint_.difference(allowed_).area
+                if loss_>1e-6:
+                    POLYGON_PAINT_AUDIT['clipped']+=1
+                    POLYGON_PAINT_AUDIT['removed_m2']+=loss_
+                    flat_poly(allowed_, .09, col, 'paint')
+                    run.clear()
+                    return
+            offset_strip(P, Y, half_w, 0.09, col, 'paint')
             if ri is not None: PAINTED.add(ri)
             if gap <= 0 and ri is not None: PAINT.append((ri, LineString(P), Y.copy()))
         run.clear()
