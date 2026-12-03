@@ -38,6 +38,8 @@ jobs:
           grep 'polygon coverage audit:' corrected.log
           grep 'polygon protected corridor:' corrected.log || true
           grep 'polygon asphalt audit:' corrected.log
+          grep 'polygon roadside audit:' corrected.log
+          python -c "import json; rows=[json.loads(l.split('polygon roadside audit:',1)[1]) for l in open('corrected.log') if l.startswith('polygon roadside audit:')]; assert rows and all(r['synthetic_walk_overlap_m2'] < 0.01 and r['curbs_m2'] > 0 for r in rows), rows"
       - name: Package comparison
         run: |
           PYTHONPATH=builder python - <<'PY'
