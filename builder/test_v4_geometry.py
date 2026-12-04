@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from shapely.geometry import LineString
 
-from v4_geometry import merge_profile, sample_stations
+from v4_geometry import approach_profile, lane_sections, merge_profile, sample_stations
 
 
 class RoadProfileTests(unittest.TestCase):
@@ -30,6 +30,30 @@ class RoadProfileTests(unittest.TestCase):
                                                -sign * 10.5 / 2)
                     np.testing.assert_allclose(width[settled], 14.)
                     np.testing.assert_allclose(shift[settled], 0)
+
+    def test_through_lanes_keep_their_width_at_one_sided_taper(self):
+        widths = np.array([10.2, 13.6, 17.])
+        right = lane_sections(widths, 17., 10.2, 5, 3, 'right')
+        np.testing.assert_allclose(right[:, :3], 3.4)
+        np.testing.assert_allclose(right[:, 3:], [[0., 0.], [1.7, 1.7], [3.4, 3.4]])
+        np.testing.assert_allclose(right.sum(axis=1), widths)
+        np.testing.assert_allclose(lane_sections(widths, 17., 10.2, 5, 3, 'left'), right[:, ::-1])
+
+    def test_ramp_fit_preserves_anchors_and_bounds(self):
+        stations = np.arange(0., 32., 4.)
+        points = np.column_stack([stations * .96, stations * .28])
+        heights = stations * .071 + 4.5
+        widths = np.full(len(stations), 5.5)
+        distance, fitted, deck, asphalt = approach_profile(stations, points, heights, widths,
+                                                            np.array([1., 0.]), 22., .045)
+        np.testing.assert_allclose(fitted[[0, -1]], points[[0, -1]])
+        np.testing.assert_allclose(deck[[0, -1]], heights[[0, -1]])
+        np.testing.assert_allclose(asphalt, 5.5)
+        self.assertLess(abs(fitted[1, 1] - fitted[0, 1]) / distance[1], .03)
+        actual = np.r_[0., np.cumsum(np.linalg.norm(np.diff(fitted, axis=0), axis=1))]
+        fitted_grade = (np.interp(4., actual, deck) - deck[0]) / 4.
+        self.assertLess(abs(fitted_grade - .045), .007)
+        self.assertLessEqual(max(abs(deck - np.interp(distance, stations, heights))), .120001)
 
 
 if __name__ == '__main__':

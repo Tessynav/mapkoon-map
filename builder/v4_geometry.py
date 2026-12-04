@@ -60,7 +60,7 @@ def merge_profile(distance, wide, narrow, side):
     import numpy as np
 
     reach = min(200., float(np.max(distance)) / 2)
-    opening = min(80., reach / 2)
+    opening = min(100., reach * .7)
 
     def smooth(value):
         t = np.clip(value, 0., 1.)
@@ -70,3 +70,43 @@ def merge_profile(distance, wide, narrow, side):
     direction = 1 if side == 'right' else -1  # local coordinates are east/south
     shift = direction * gain / 2 * (1 - smooth((distance - opening) / (reach - opening)))
     return narrow + gain, shift
+
+
+def approach_profile(stations, points, height, widths, outward, reach, grade):
+    """Match the junction tangent while retaining a bounded source approach."""
+    import numpy as np
+
+    tangent = (points[1] - points[0]) / (stations[1] - stations[0])
+    correction = outward * np.dot(outward, tangent) - tangent
+    # s(1-s/reach)^3 peaks at 27/256 of reach. Limit lateral
+    # displacement while keeping the matched tangent at the junction.
+    strength = np.linalg.norm(correction)
+    if strength < 0.03:
+        return stations, points, height, widths
+    reach = min(reach, 0.85 * 256 / (27 * strength))
+    if reach < 4:
+        return stations, points, height, widths
+    samples = np.unique(np.r_[stations, np.linspace(0, reach, math.ceil(reach * 2) + 1)])
+    xy = np.column_stack([np.interp(samples, stations, axis) for axis in points.T])
+    shift = samples * np.maximum(0., 1 - samples / reach)**3
+    xy += shift[:, None] * correction
+    height_samples = np.interp(samples, stations, height)
+    actual = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    compare = min(4., reach / 3)
+    ramp_grade = (np.interp(compare, actual, height_samples) - height[0]) / compare
+    influence = (1 - compare / reach)**3
+    correction = shift * (grade - ramp_grade) / influence
+    vertical = .12 * np.tanh(correction / .12)
+    return samples, xy, height_samples + vertical, np.interp(samples, stations, widths)
+
+
+def lane_sections(width, full_width, seam_width, lanes, through, side):
+    """Return lane widths from the unchanged edge toward the ramp."""
+    import numpy as np
+
+    progress = np.clip((width - seam_width) / (full_width - seam_width), 0., 1.)
+    ordinary = full_width / lanes
+    base = seam_width / through
+    persisted = base + (ordinary - base) * progress
+    slots = np.column_stack([persisted] * through + [ordinary * progress] * (lanes - through))
+    return slots if side == 'right' else slots[:, ::-1]

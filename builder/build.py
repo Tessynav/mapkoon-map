@@ -13,7 +13,7 @@ from shapely.geometry import LineString, Polygon, MultiPolygon, box, Point
 from shapely.ops import unary_union, substring
 from lane_transition import candidate_side
 from road_topology import part_connectors, projected_fraction
-from v4_geometry import sample_stations, merge_profile
+from v4_geometry import approach_profile, lane_sections, merge_profile, sample_stations
 import mapbox_earcut as earcut
 
 ap = argparse.ArgumentParser()
@@ -665,6 +665,8 @@ if VISUAL_MERGE:
     NAV_WJ = [np.asarray(w).copy() for w in WJ]
     NAV_H = [h.copy() for h in H]
 SEAM_NORMALS = {}
+MERGE_LANES = {}
+DECK_NEIGHBORS = defaultdict(set)
 merge_count = 0
 if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') != '1' or VISUAL_MERGE:
     endpoint_keys = [{end: {key for key, at in rd['connectors'] if at == end}
@@ -725,9 +727,50 @@ if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') != '1' or VISUAL_MERGE:
             seam_tangent /= np.linalg.norm(seam_tangent)
             normal = np.array([-seam_tangent[1], seam_tangent[0]])
             SEAM_NORMALS[i, k] = SEAM_NORMALS[j, kj] = normal
+            MERGE_LANES.setdefault(i, []).append((active, narrow['w'], narrow['ln'], side))
+            # Fit the ramp's first metres to the source-connected mainline
+            # tangent. Interior topology and level/structure anchors bound the fit.
+            rs, rp, rl = prof[ramp]
+            length = rs[-1]
+            controls = [at for _, at in roads[ramp]['connectors']]
+            for rule in roads[ramp]['lv'] + roads[ramp]['fl']:
+                controls.extend(rule.get('between') or [])
+            reach = min([22., length / 2] + [length * (at if rk == 0 else 1 - at)
+                                             for at in controls if 0 < at < 1])
+            ordered = slice(None, None, 1 if rk == 0 else -1)
+            along = rs if rk == 0 else length - rs[::-1]
+            # The narrow branch before a merge (or after an exit)
+            # supplies the grade in the direction outward from the shared seam.
+            out_ss = prof[j][0]
+            away = min(6., out_ss[-1])
+            out_h = np.interp(away if kj == 0 else out_ss[-1] - away, out_ss, H[j])
+            grade = (out_h - H[j][ej]) / away
+            along2, points, heights, widths = approach_profile(
+                along, rp[ordered], H[ramp][ordered], WJ[ramp][ordered],
+                seam_tangent * (1 if rk == 0 else -1), reach, grade)
+            source_line = LineString(rp)
+            fitted_line = LineString(points)
+            if len(along2) != len(along) and fitted_line.is_simple and fitted_line.hausdorff_distance(source_line) <= 0.86:
+                # Exclude fits that introduce an interior centerline crossing.
+                near_seam = Point(rp[0 if rk == 0 else -1]).buffer(.1)
+                if all(fitted_line.intersection(_ramp_geoms[m]).difference(near_seam)
+                       .difference(source_line.buffer(.025)).is_empty
+                       for m in _ramp_tree.query(fitted_line, predicate='intersects') if m != ramp):
+                    levels = rl if rk == 0 else rl[::-1]
+                    indices = np.maximum(0, np.searchsorted(along, along2, side='right') - 1)
+                    prof[ramp] = (along2 if rk == 0 else (length - along2)[::-1], points[ordered], levels[indices][ordered])
+                    H[ramp], WJ[ramp] = heights[ordered], widths[ordered]
+            for leg in (i, j, ramp):
+                DECK_NEIGHBORS[leg].update({i, j, ramp} - {leg})
             merge_count += 1
     prof = [(np.r_[0., np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))], pts, lvl)
             for _, pts, lvl in prof]
+for i, transitions in MERGE_LANES.items():
+    rd = roads[i]
+    slots = np.repeat((WJ[i] / rd['ln'])[:, None], rd['ln'], axis=1)
+    for active, seam_width, through, side in transitions:
+        slots[active] = lane_sections(WJ[i][active], rd['w'], seam_width, rd['ln'], through, side)
+    MERGE_LANES[i] = slots
 print('source-connected highway lane transitions', merge_count, flush=True)
 
 
@@ -807,7 +850,7 @@ def box_(cx, cz, ux, uz, a, b, y0, y1):
     return P, I + [4, 5, 6, 4, 6, 7, 0, 2, 1, 0, 3, 2]
 
 
-def offset_strip(pts, hh, half, y0, col, lname, side_col=None, end_normals=(None, None)):
+def offset_strip(pts, hh, half, y0, col, lname, side_col=None, end_normals=(None, None), adjacent_decks=()):
     """a 3D ribbon along pts, at heights hh, half width 'half'; with deck sides when lifted"""
     n = len(pts)
     if n < 2: return
@@ -816,6 +859,20 @@ def offset_strip(pts, hh, half, y0, col, lname, side_col=None, end_normals=(None
     if end_normals[1] is not None: nx[-1], nz[-1] = end_normals[1]
     hv = np.broadcast_to(np.asarray(half, dtype=float), (n,))[:, None]; half = float(hv.mean())   # (one width, or one per point)
     L = pts + np.column_stack([nx, nz]) * hv; R = pts - np.column_stack([nx, nz]) * hv
+    exposed = np.ones((2, n - 1), dtype=bool)
+    if adjacent_decks:
+        for side, edge in enumerate((L, R)):
+            for k, (a, b) in enumerate(zip(edge, edge[1:])):
+                point = Point((a + b) / 2)
+                height = (hh[k] + hh[k + 1]) / 2
+                for line, stations, deck_height, deck_width in adjacent_decks:
+                    if line.distance(point) > max(deck_width) / 2:
+                        continue
+                    at = line.project(point)
+                    if (abs(np.interp(at, stations, deck_height) - height) <= .35
+                        and line.distance(point) < np.interp(at, stations, deck_width) / 2 - .12):
+                        exposed[side, k] = False
+                        break
     for k0 in range(0, n - 1, 60):   # chunks, each in the tile of its start
         k1 = min(n, k0 + 61); tk = tile_of(*pts[k0])
         P = []; C = []; I = []; E = []
@@ -837,7 +894,10 @@ def offset_strip(pts, hh, half, y0, col, lname, side_col=None, end_normals=(None
                     P += [L[k][0], yb, L[k][1], L[k][0], ya, L[k][1], R[k][0], yb, R[k][1], R[k][0], ya, R[k][1]]
                 for j in range(m - 1):
                     a = 4 * j
-                    I += [a, a + 1, a + 4, a + 1, a + 5, a + 4, a + 2, a + 6, a + 3, a + 3, a + 6, a + 7]
+                    if exposed[0, k0 + j]:
+                        I += [a, a + 1, a + 4, a + 1, a + 5, a + 4]
+                    if exposed[1, k0 + j]:
+                        I += [a + 2, a + 6, a + 3, a + 3, a + 6, a + 7]
                 layer(tk, 'deck').add(P, cl * (4 * m), I)
             P = []; I = []
             for k in range(k0, k1 if not low else k0):
@@ -865,7 +925,10 @@ def offset_strip(pts, hh, half, y0, col, lname, side_col=None, end_normals=(None
                 tx, tz = (pts[min(n - 1, k + 1)] - pts[max(0, k - 1)]); l = math.hypot(tx, tz) or 1; tx, tz = tx / l, tz / l
                 y = hh[k] + y0 + 0.8
                 for sd in (1, -1) if half >= 5 else (1,):
-                    ex, ez = pts[k][0] + nx[k] * (half - 0.3) * sd, pts[k][1] + nz[k] * (half - 0.3) * sd
+                    if not exposed[0 if sd > 0 else 1, max(0, k - 1):min(k + 1, n - 1)].all():
+                        continue
+                    edge_inset = max(0., float(hv[k, 0]) - .15)
+                    ex, ez = pts[k][0] + nx[k] * edge_inset * sd, pts[k][1] + nz[k] * edge_inset * sd
                     Pp, Ip = box_(ex, ez, tx, tz, 0.13, 0.13, y, y + 9.0); layer(tk, 'deck').add(Pp, [118, 122, 128] * 8, Ip)
                     ax, az = ex - nx[k] * 1.0 * sd, ez - nz[k] * 1.0 * sd
                     Pp, Ip = box_(ax, az, -nz[k], nx[k], 1.1, 0.09, y + 8.8, y + 9.05); layer(tk, 'deck').add(Pp, [118, 122, 128] * 8, Ip)
@@ -886,6 +949,8 @@ GROUND_PIECES = []
 lifted_parts = []
 for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
     up = h > 0.15
+    adjacent_decks = [(LineString(prof[j][1]), prof[j][0], H[j], WJ[j])
+                      for j in sorted(DECK_NEIGHBORS[_ri])] if _ri in DECK_NEIGHBORS and up.any() else ()
     # ground pieces
     runs = []; cur = []
     for i in range(len(ss)):
@@ -908,7 +973,7 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
             normals = (SEAM_NORMALS.get((_ri, 0)) if a == 0 else None,
                        SEAM_NORMALS.get((_ri, 1)) if b == len(ss) else None)
             offset_strip(pts[a:b], h[a:b], wj[a:b] / 2, 0.06, ASPH, 'road',
-                         side_col=[150, 154, 162], end_normals=normals)
+                         side_col=[150, 154, 162], end_normals=normals, adjacent_decks=adjacent_decks)
             rd.setdefault('lifted', []).append((a, b))
             if max(h[a:b]) > 3: lifted_parts.append(LineString(pts[a:b]).buffer(rd['w'] / 2 + 1.5, cap_style='flat'))
             i = j
@@ -1392,10 +1457,13 @@ def edge_covered(ri, x, z, y, t):
 POLYGON_PAINT_REGION = unary_union(POLYGON_REGIONS) if POLYGON_REGIONS else Polygon()
 POLYGON_PAINT_AUDIT = dict(checked=0, clipped=0, removed_m2=0.0)
 
-def dashes(pts, hh, off, dash, gap, half_w, col, ri=None, edge=False):
+def dashes(pts, hh, off, dash, gap, half_w, col, ri=None, edge=False, clearance=None):
     """a painted line 'off' metres to the side of the centre, dashed (gap>0) or solid"""
     if len(pts) < 2: return
     d = np.gradient(pts, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9); nrm = np.column_stack([-d[:, 1], d[:, 0]])
+    if ri is not None and pts is prof[ri][1]:
+        for k, index in ((0, 0), (1, -1)):
+            if (ri, k) in SEAM_NORMALS: nrm[index] = SEAM_NORMALS[ri, k]
     offv = np.broadcast_to(np.asarray(off, dtype=float), (len(pts),)); off = float(offv.mean())   # (one offset, or one per point: tapered roads)
     c = pts + nrm * offv[:, None]
     seg_len = np.r_[0, np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))]
@@ -1447,6 +1515,8 @@ def dashes(pts, hh, off, dash, gap, half_w, col, ri=None, edge=False):
             # (the piece's ends too: a piece half on the other road would still poke across its line)
             if ok and ri is not None:
                 ok = not any(on_other(ri, float(np.interp(q, seg_len, c[:, 0])), float(np.interp(q, seg_len, c[:, 1])), float(np.interp(q, seg_len, hh))) for q in (s, m, e))
+        if ok and clearance is not None:
+            ok = min(np.interp([s, m, e], seg_len, clearance)) >= .55
         if ri is not None: TRY[ri] = TRY.get(ri, 0) + 1
         if not ok:
             flush()
@@ -1683,7 +1753,11 @@ for ri, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, prof, H)):
     if sub in ('driveway', 'parking_aisle', 'alley') or cls in ('service', 'living_street'): continue
     n = lanes_dir(rd); w = WJ[ri]
     if rd['ow']:
-        for k in range(1, n): dashes(pts, h, -w / 2 + k * w / n, 3, 9, 0.08, WHITE, ri)
+        bounds = np.cumsum(MERGE_LANES[ri], axis=1) if ri in MERGE_LANES else None
+        for k in range(1, n):
+            offset = -w / 2 + (bounds[:, k - 1] if bounds is not None else k * w / n)
+            clearance = None if bounds is None else np.minimum(bounds[:, k - 1], w - bounds[:, k - 1])
+            dashes(pts, h, offset, 3, 9, 0.08, WHITE, ri, clearance=clearance)
         if cls in ('motorway', 'trunk') or sub == 'link' or n >= 3 or ri in DIV:
             dashes(pts, h, w / 2 - 0.4, 1, 0, 0.08, WHITE, ri, edge=True)
             iy = inner_yellow(ri) if ri in DIV else None
@@ -2459,6 +2533,8 @@ for k, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, NAV_PROF if VISUAL_MERGE 
     assert len(widths) == len(pts) and all(math.isfinite(v) and v > 0 for v in widths)
     if any(abs(w - rec['w']) > 0.005 for w in widths):
         rec['wp'] = widths
+    if k in MERGE_LANES and not VISUAL_MERGE:
+        rec['lp'] = [[round(float(v), 3) for v in row] for row in MERGE_LANES[k][:, ::-1]]
     # a road goes in every owned tile it passes through, so the car always finds the roads around it
     tks = {tile_of(x, z) for x, z in pts}
     mine = [t for t in tks if owned(t)]
