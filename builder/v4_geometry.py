@@ -110,3 +110,17 @@ def lane_sections(width, full_width, seam_width, lanes, through, side):
     persisted = base + (ordinary - base) * progress
     slots = np.column_stack([persisted] * through + [ordinary * progress] * (lanes - through))
     return slots if side == 'right' else slots[:, ::-1]
+
+
+def tile_runs(points, tile_size, max_segments=60):
+    """Group ribbon segments by their midpoint tile, sharing seam vertices."""
+    start = 0
+    owner = None
+    for k, (a, b) in enumerate(zip(points[:-1], points[1:])):
+        tile = tuple(math.floor((x + y) / (2 * tile_size)) for x, y in zip(a, b))
+        if owner is not None and (tile != owner or k - start == max_segments):
+            yield start, k + 1, owner
+            start = k
+        owner = tile
+    if owner is not None:
+        yield start, len(points), owner

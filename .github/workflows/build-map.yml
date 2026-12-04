@@ -17,7 +17,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: build-map
+  group: build-map-${{ github.ref_name }}
   cancel-in-progress: false
 
 env:
@@ -25,6 +25,7 @@ env:
 
 jobs:
   plan:
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/v4-geometry')
     runs-on: ubuntu-latest
     outputs:
       chunks: ${{ steps.p.outputs.chunks }}
@@ -149,7 +150,7 @@ jobs:
   # sending are two jobs, as GitHub's own Pages example does
   publish:
     needs: [chunk, chunk2]
-    if: ${{ !cancelled() && needs.chunk.result == 'success' && (needs.chunk2.result == 'success' || needs.chunk2.result == 'skipped') }}
+    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && needs.chunk.result == 'success' && (needs.chunk2.result == 'success' || needs.chunk2.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -185,7 +186,32 @@ jobs:
           for f in site/*; do [ -f "$f" ] && [ "$(basename $f)" != index.json ] && aws s3 cp "$f" "s3://mapkoon-map/$(basename $f)" --endpoint-url "$E" --cache-control "public, max-age=3600" --only-show-errors; done
           aws s3 cp site/index.json s3://mapkoon-map/index.json --endpoint-url "$E" --content-type application/json --cache-control "public, max-age=300"
           curl -s -o /dev/null -w "map.mapkoon.com index.json %{http_code}\n" https://map.mapkoon.com/index.json
+  development-map:
+    needs: [chunk, chunk2]
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/v4-geometry' && !cancelled() && needs.chunk.result == 'success' && (needs.chunk2.result == 'success' || needs.chunk2.result == 'skipped') }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v4
+        with: { name: plan, path: plan }
+      - name: Assemble and validate development map
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${{ github.run_id }}" -p 'tiles-*' -D chunk-artifacts
+          mkdir -p site
+          for chunk in chunk-artifacts/tiles-*; do cp -a "$chunk"/. site/; done
+          python builder/merge.py site plan/plan.json plan/idx.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: complete-development-map, path: site/, retention-days: 7, compression-level: 0 }
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: publish
     runs-on: ubuntu-latest
     environment:

@@ -13,7 +13,7 @@ from shapely.geometry import LineString, Polygon, MultiPolygon, box, Point
 from shapely.ops import unary_union, substring
 from lane_transition import candidate_side
 from road_topology import part_connectors, projected_fraction
-from v4_geometry import approach_profile, lane_sections, merge_profile, sample_stations
+from v4_geometry import approach_profile, lane_sections, merge_profile, sample_stations, tile_runs
 import mapbox_earcut as earcut
 
 ap = argparse.ArgumentParser()
@@ -873,8 +873,7 @@ def offset_strip(pts, hh, half, y0, col, lname, side_col=None, end_normals=(None
                         and line.distance(point) < np.interp(at, stations, deck_width) / 2 - .12):
                         exposed[side, k] = False
                         break
-    for k0 in range(0, n - 1, 60):   # chunks, each in the tile of its start
-        k1 = min(n, k0 + 61); tk = tile_of(*pts[k0])
+    for k0, k1, tk in tile_runs(pts, T):
         P = []; C = []; I = []; E = []
         m = k1 - k0
         for k in range(k0, k1):
@@ -2498,13 +2497,18 @@ written = []; tot = 0; totraw = 0
 for tk, L in tiles.items():
     if not owned(tk): continue
     ox, oz = (tk[0] + 0.5) * T, (tk[1] + 0.5) * T
-    hdr = {'v': 2, 'o': [ox, oz], 'q': Q, 'layers': [], 'props': props.get(tk, [])}; bufs = []
+    # Oversized structures can extend beyond their owning tile. Increase
+    # the unit only as needed instead of flattening vertices at int16 limits.
+    extent = max((float(np.abs(np.asarray(ly.p).reshape(-1, 3) - [ox, 0, oz]).max())
+                  for ly in L.values() if ly.i), default=0.)
+    q = max(Q, math.ceil(extent / 32760 * 10000) / 10000)
+    hdr = {'v': 2, 'o': [ox, oz], 'q': q, 'layers': [], 'props': props.get(tk, [])}; bufs = []
     rhdr = {'layers': [], 'props': props.get(tk, [])}; rbufs = []
     for name, ly in L.items():
         if not ly.i: continue
         P = np.array(ly.p, dtype=np.float64).reshape(-1, 3); C = np.array(ly.c, dtype=np.uint8); E = np.array(ly.e, dtype=np.float32); I = np.array(ly.i, dtype=np.uint32)
         P[:, 0] -= ox; P[:, 2] -= oz
-        Pq = np.clip(np.round(P / Q), -32767, 32767).astype(np.int16)
+        Pq = np.round(P / q).astype(np.int16)
         ue = bool(np.any(E != 0)); i16 = ly.n < 65536
         hdr['layers'].append({'name': name, 'nv': int(ly.n), 'ni': int(len(I)), 'e': int(ue), 'i16': int(i16)})
         bufs += [Pq.tobytes(), C.tobytes()] + ([E.tobytes()] if ue else []) + [I.astype(np.uint16 if i16 else np.uint32).tobytes()]

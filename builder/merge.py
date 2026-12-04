@@ -5,12 +5,30 @@ from plan import LON0, LAT0, KX, KY, T
 
 site = sys.argv[1]; plan = json.load(open(sys.argv[2]))
 tiles = []
+chunk_ids = {chunk['id'] for chunk in plan['chunks']}
+parts_by_chunk = {os.path.basename(f)[:-5]: f for f in glob.glob(os.path.join(site, 'parts', '*.json'))}
+missing = chunk_ids - parts_by_chunk.keys()
+extra = parts_by_chunk.keys() - chunk_ids
+if missing or extra:
+    sys.exit(f'chunk part mismatch: missing {sorted(missing)}, unplanned {sorted(extra)}')
+seen = set()
 # (Nov 27) every part of the map must be here: a publish with parts missing left holes (south Nuns' Island)
-_parts = glob.glob(os.path.join(site, 'parts', '*.json'))
-print('map parts', len(_parts), 'of', len(plan['chunks']))
-if len(_parts) < len(plan['chunks']): sys.exit('map parts missing, not publishing (the live map stays as it was)')
-for f in _parts:
-    tiles += json.load(open(f))['tiles']
+print('map parts', len(parts_by_chunk), 'of', len(chunk_ids))
+for chunk in plan['chunks']:
+    tid = chunk['id']
+    x0, z0, x1, z1 = map(int, chunk['tiles'].split(','))
+    for x, z, size in json.load(open(parts_by_chunk[tid]))['tiles']:
+        if not (x0 <= x < x1 and z0 <= z < z1) or (x, z) in seen:
+            sys.exit(f'invalid tile ownership {x},{z} in chunk {tid}')
+        filename = os.path.join(site, 't', f'{x}_{z}.bin.gz')
+        if not os.path.isfile(filename) or os.path.getsize(filename) != size:
+            sys.exit(f'missing or truncated tile {filename}')
+        seen.add((x, z))
+        tiles.append([x, z, size])
+checks_dir = os.path.join(site, 'checks')
+missing_checks = {tid for tid in chunk_ids if not os.path.isfile(os.path.join(checks_dir, f'{tid}.json'))}
+if missing_checks:
+    sys.exit(f'missing validation results for chunks {sorted(missing_checks)}')
 tiles.sort()
 nets = sorted(os.path.basename(f)[:-8] for f in glob.glob(os.path.join(site, 'n', '*.json.gz')))
 idx = {'v': 2, 'format': 'MK3Q', 'lon0': LON0, 'lat0': LAT0, 'kx': KX, 'ky': KY, 'T': T, 'region': plan['region'],

@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from shapely.geometry import LineString
 
-from v4_geometry import approach_profile, lane_sections, merge_profile, sample_stations
+from v4_geometry import approach_profile, lane_sections, merge_profile, sample_stations, tile_runs
 
 
 class RoadProfileTests(unittest.TestCase):
@@ -54,6 +54,12 @@ class RoadProfileTests(unittest.TestCase):
         fitted_grade = (np.interp(4., actual, deck) - deck[0]) / 4.
         self.assertLess(abs(fitted_grade - .045), .007)
         self.assertLessEqual(max(abs(deck - np.interp(distance, stations, heights))), .120001)
+
+    def test_ribbon_tile_runs_preserve_segments_at_tile_and_batch_seams(self):
+        points = [(-20., 2.), (-5., 2.), (0., 2.), (20., 2.), (40., 2.), (510., 2.), (530., 2.)]
+        runs = list(tile_runs(points, 500., 2))
+        self.assertEqual(runs, [(0, 3, (-1, 0)), (2, 5, (0, 0)), (4, 6, (0, 0)), (5, 7, (1, 0))])
+        self.assertEqual([j for a, b, _ in runs for j in range(a, b - 1)], list(range(len(points) - 1)))
 
 
 if __name__ == '__main__':
