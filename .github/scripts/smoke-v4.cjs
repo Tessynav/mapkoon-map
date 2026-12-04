@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 
 async function main() {
   const [pageUrl, manifestPath] = process.argv.slice(2);
@@ -14,7 +14,7 @@ async function main() {
     (a, b) => b[1] - a[1]
   ];
   const samples = new Set(extremes.map(compare => network.reduce((a, b) => compare(a, b) < 0 ? a : b).join('_')));
-  const browser = await chromium.launch({args: ['--enable-unsafe-swiftshader']});
+  const browser = await chromium.launch({channel: 'chrome', args: ['--enable-unsafe-swiftshader']});
   try {
     for (const key of samples) {
       const [x, z] = key.split('_').map(Number);

@@ -270,10 +270,11 @@ jobs:
           python3 .github/scripts/stage-v4.py map production-coverage.json app release.txt "$MAP_SHA" "$APP_SHA"
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
-      - name: Install browser for release checks
+      - name: Prepare Chrome for release checks
+        timeout-minutes: 5
         run: |
-          npm install --no-save playwright@1.58.2
-          npx playwright install --with-deps chromium
+          google-chrome --version
+          npm install --no-save --fetch-retries=2 --fetch-timeout=30000 playwright-core@1.58.2
       - name: Verify immutable R2 release before switching the test page
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.V4_R2_ACCESS_KEY_ID }}
