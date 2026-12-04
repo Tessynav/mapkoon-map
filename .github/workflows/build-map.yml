@@ -227,7 +227,7 @@ jobs:
 
   cloudflare-development:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/v4-geometry' && inputs.development_artifact_run_id
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: v4-development
     timeout-minutes: 345
     permissions:
