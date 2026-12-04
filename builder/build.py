@@ -11,6 +11,9 @@ import numpy as np
 from shapely import wkb
 from shapely.geometry import LineString, Polygon, MultiPolygon, box, Point
 from shapely.ops import unary_union, substring
+from lane_transition import candidate_side
+from road_topology import part_connectors, projected_fraction
+from v4_geometry import sample_stations, merge_profile
 import mapbox_earcut as earcut
 
 ap = argparse.ArgumentParser()
@@ -220,12 +223,11 @@ def sub_rules(rules, a, b):
     return out
 
 
-# Experimental read-only connector metadata. Do not change geometry or matching.
+# Retain source connector identities when splitting highway geometry by OSM way.
 TOPOLOGY_AUDIT = os.environ.get('MAPKOON_TOPOLOGY_AUDIT') == '1'
 if TOPOLOGY_AUDIT:
-    from road_topology import part_connectors, endpoint_index, projected_fraction
+    from road_topology import endpoint_index
     topology_parts = []
-    topology_source_id = None
 NSPLIT = [0]
 roads = []
 nosm = 0
@@ -241,6 +243,12 @@ for r in seg:
     # several OpenStreetMap ways (26% of roads in a test area), each with its own lanes, width, turn lanes and bike
     # lanes over a part of it ('between'). Only one way was read and applied to the whole road. Now the road is cut at
     # those parts and each part gets its own way's details
+    connectors = []
+    if TOPOLOGY_AUDIT or r['class'] in ('motorway', 'trunk', 'primary') or sub == 'link':
+        geo = list(wkb.loads(bytes.fromhex(r['geometry'])).coords)
+        planar = list(r['g'].coords)
+        connectors = [dict(c, at=projected_fraction(c['at'], geo, planar))
+                      for c in jl(r.get('connectors')) or []]
     for k_, (a_, b_, wid_) in enumerate(osm_parts(r)):
         g_ = r['g'] if (a_ <= 0 and b_ >= 1) else substring(r['g'], a_, b_, normalized=True)
         if g_.geom_type != 'LineString' or g_.length < 0.5: continue
@@ -252,16 +260,10 @@ for r in seg:
         roads.append(dict(g=g_, cls=r['class'], sub=sub, w=w, ow=ow, lv=sub_rules(lv, a_, b_), fl=sub_rules(fl, a_, b_), id=r['id'] if k_ == 0 else '%s~%d' % (r['id'], k_),
                           nm=(r.get('names') or {}).get('primary'), ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=wid_ is not None,
                           lm=(o or {}).get('lm', 1), bk=(o or {}).get('bk', ''), tl=(o or {}).get('tl', '')))
+        parts = part_connectors(r['id'], connectors, a_, b_)
+        roads[-1]['connectors'] = parts
         if TOPOLOGY_AUDIT:
-            # Diagnostic metadata only; does not alter road geometry.
-            # Convert connector positions to the builder's projected reference.
-            if k_ == 0 or topology_source_id != r['id']:
-                topology_source_id = r['id']
-                geo = list(wkb.loads(bytes.fromhex(r['geometry'])).coords)
-                planar = list(r['g'].coords)
-                topology_connectors = [dict(c, at=projected_fraction(c['at'], geo, planar))
-                                       for c in jl(r.get('connectors')) or []]
-            topology_parts.append((roads[-1]['id'], part_connectors(r['id'], topology_connectors, a_, b_)))
+            topology_parts.append((roads[-1]['id'], parts))
         if k_: NSPLIT[0] += 1
 if TOPOLOGY_AUDIT:
     idx = endpoint_index(topology_parts)
@@ -299,20 +301,12 @@ def profile(rd):
     """points every few metres along the road and the deck height at each (levels from the data, smoothed into ramps)"""
     g = rd['g']; L = g.length; n = max(2, int(L / STEP) + 1)
     ss = np.linspace(0, L, n)
-    if os.environ.get('MAPKOON_PRESERVE_VERTICES') == '1':
-        xy = np.asarray(g.coords, dtype=float)[:, :2]
-        vertices = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
-        # Keep source corners, avoiding near-duplicate samples and zero-length edges.
-        vertices = np.clip(vertices, 0, L)
-        # Source vertices take priority over nearby regular samples. Avoid tiny
-        # artificial edges whose centimetre quantization exaggerates grades.
-        nearest = np.searchsorted(vertices, ss)
-        left = vertices[np.maximum(nearest - 1, 0)]
-        right = vertices[np.minimum(nearest, len(vertices) - 1)]
-        ss = ss[np.minimum(abs(ss-left), abs(ss-right)) >= 0.25]
-        ss = np.sort(np.r_[ss, vertices])
-        ss = ss[np.r_[True, np.diff(ss) > 1e-6]]
-        ss[-1] = L
+    highway = rd.get('cls') in ('motorway', 'trunk') or rd.get('sub') == 'link'
+    if highway or os.environ.get('MAPKOON_PRESERVE_VERTICES') == '1':
+        controls = [at for _, at in rd.get('connectors', ())]
+        for rule in rd['lv'] + rd.get('fl', []):
+            controls.extend(rule.get('between') or [])
+        ss = sample_stations(g, ss, controls)
         n = len(ss)
     pts = np.array([g.interpolate(s).coords[0] for s in ss])
     lvl = np.zeros(n)
@@ -333,6 +327,12 @@ _ramp_tree = RampTree(_ramp_geoms)
 _ramp_rounded = 0
 for _i, _rd in enumerate(roads):
     if _rd['sub'] != 'link' or _rd['cls'] not in ('motorway','trunk','primary'):
+        continue
+    # Rounding changes stationing. Keep the source line where a fractional
+    # connector or level/structure boundary depends on the original lengths.
+    if any(0 < at < 1 for _, at in _rd['connectors']) or any(
+        any(0 < at < 1 for at in (rule.get('between') or [])) for rule in _rd['lv'] + _rd['fl']
+    ):
         continue
     _g = _rd['g']
     if _g.geom_type != 'LineString' or len(_g.coords) < 3 or not _g.is_simple:
@@ -355,6 +355,10 @@ for _i, _rd in enumerate(roads):
     _ramp_rounded += 1
 print('V4 ramp interiors rounded:', _ramp_rounded, flush=True)
 prof = [profile(rd) for rd in roads]
+# Heights are sampled against source stations above. Mesh and tracking
+# consumers project onto the sampled line, so use its arc length from here.
+prof = [(np.r_[0., np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))], pts, lvl)
+        for _, pts, lvl in prof]
 end_h = {}
 for rd, (ss, pts, lvl) in zip(roads, prof):
     for k in (0, -1):
@@ -526,7 +530,6 @@ if TOPOLOGY_AUDIT:
     candidates = [v for v in topology_continuations if v['status']=='shared'
                   and v['oneway_a'] and v['oneway_b'] and v['a_end']==1 and v['b_end']==0
                   and v['lanes_a']>0 and v['lanes_b']>0 and v['lanes_a']!=v['lanes_b']]
-    from lane_transition import candidate_side
     by_id = {rd['id']: i for i, rd in enumerate(roads)}
     for v in candidates:
         i, j = by_id[v['a']], by_id[v['b']]
@@ -583,8 +586,6 @@ def joint_w(i, k):
     # (Nov 30, week plan: at a ramp joining a highway the ramp "carried on" into the highway, so both widened toward each
     # other's width: a 15 m block wider than the road on both sides. A ramp and a highway never take each other's width)
     if (roads[i]['sub'] == 'link') != (roads[j]['sub'] == 'link'): return roads[i]['w']
-    if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') != '1' and roads[i]['sub'] != 'link' and abs(roads[i]['w'] - roads[j]['w']) >= 1.5 and roads[i]['cls'] in ('motorway', 'trunk', 'primary') and roads[i]['ow'] and straightness(i, j) >= 0.97 and any(roads[m]['sub'] == 'link' for m in END_AT[ENDS[i][k]] if m not in (i, j)):
-        return roads[i]['w']                                   # (a lane added/dropped where a ramp joins: see RAMPSIDE)
     if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
         # Only mutually selected, same-level continuations share a seam width.
         # Both ends must calculate the same value, independently of other roads.
@@ -663,48 +664,80 @@ if VISUAL_MERGE:
     NAV_PROF = [(ss.copy(), pts.copy(), lvl) for ss, pts, lvl in prof]
     NAV_WJ = [np.asarray(w).copy() for w in WJ]
     NAV_H = [h.copy() for h in H]
-NSHIFT = 0; FLATEND = set()
-try:
+SEAM_NORMALS = {}
+merge_count = 0
+if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') != '1' or VISUAL_MERGE:
+    endpoint_keys = [{end: {key for key, at in rd['connectors'] if at == end}
+                      for end in (0, 1)} for rd in roads]
     for i, rd in enumerate(roads):
-        if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1' and not VISUAL_MERGE: break
-        if rd['cls'] not in ('motorway', 'trunk', 'primary') or rd['sub'] == 'link' or not rd['ow']: continue
+        if rd['cls'] not in ('motorway', 'trunk') or rd['sub'] == 'link' or not rd['ow']:
+            continue
         ss, pts, lvl = prof[i]
-        if len(ss) < 3: continue
+        if len(ss) < 3:
+            continue
         for k in (0, 1):
+            junction = ENDS[i][k]
+            if len(END_AT[junction]) != 3:
+                continue
             c = cont(i, k)
-            if c is None: continue
+            if c is None:
+                continue
             j, kj = c
-            # Keep elevated decks and approaches out of the ground-only experiment.
-            if VISUAL_MERGE and (np.max(np.abs(H[i])) > .15 or np.max(np.abs(H[j])) > .15): continue
-            dw = rd['w'] - roads[j]['w']
-            if dw < 1.5 or roads[j]['sub'] == 'link' or straightness(i, j) < 0.97: continue
-            key = ENDS[i][k]
-            lk = [m for m in END_AT[key] if m not in (i, j) and roads[m]['sub'] == 'link']
-            if not lk: continue
-            m = lk[0]; pm = prof[m][1]; q = pm[min(len(pm) - 1, 5)] if ENDS[m][0] == key else pm[max(0, len(pm) - 6)]
-            d = np.gradient(pts, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9); nrm = np.column_stack([-d[:, 1], d[:, 0]])
-            e = 0 if k == 0 else len(pts) - 1
-            side = 1.0 if float(np.dot(q - pts[e], nrm[e])) > 0 else -1.0
-            L = ss[-1]; dist = ss if k == 0 else (L - ss); OPEN = min(80.0, L * 0.4); BACK = min(200.0, max(1.0, L - OPEN))
-            # the extra lane opens over ~80 m (width from the narrow road's to its own), the far edge straight;
-            # then the road eases back onto its own centre line over up to 200 m
-            wv = roads[j]['w'] + dw * np.clip(dist / OPEN, 0, 1)
-            sh = np.where(dist <= OPEN, (wv - roads[j]['w']) / 2, (dw / 2) * np.clip(1 - (dist - OPEN) / BACK, 0, 1)) * side
-            pts += nrm * sh[:, None]
-            WJ[i] = np.where(dist <= OPEN, wv, WJ[i])
-            FLATEND.add((i, k)); FLATEND.add((j, kj))
-            NSHIFT += 1
-            if NSHIFT <= 5: print('audit: lane added/dropped on the ramp side at %.5f,%.5f (%.1f m)' % (LAT0 - pts[e][1] / KY, pts[e][0] / KX + LON0, dw), flush=True)
-except Exception as _e:
-    print('ramp-side lanes skipped:', _e, flush=True)
-print('highway pieces widened on the ramp side', NSHIFT, flush=True)
+            narrow = roads[j]
+            if kj == k or cont(j, kj) != (i, k) or straightness(i, j) < 0.97:
+                continue
+            if narrow['cls'] != rd['cls'] or narrow['sub'] == 'link' or not narrow['ow']:
+                continue
+            if narrow['ln'] <= 0 or rd['ln'] <= narrow['ln'] or rd['w'] - narrow['w'] < 1.5:
+                continue
+            ramp = next(m for m in END_AT[junction] if m not in (i, j))
+            # A wide road entering the seam loses a lane to an outgoing ramp;
+            # a wide road leaving the seam gains a lane from an incoming ramp.
+            rk = 1 - k
+            if roads[ramp]['sub'] != 'link' or not roads[ramp]['ow'] or ENDS[ramp][rk] != junction:
+                continue
+            if not (endpoint_keys[i][k] & endpoint_keys[j][kj] & endpoint_keys[ramp][rk]):
+                continue
+            e, ej = (0 if k == 0 else -1), (0 if kj == 0 else -1)
+            if abs(H[i][e] - H[j][ej]) > 0.15 or abs(H[i][e] - H[ramp][ej]) > 0.15:
+                continue
+            if VISUAL_MERGE and max(H[i].max(), H[j].max()) > 0.15:
+                continue
+            ramp_dir = end_dir(ramp, rk)
+            travel = end_dir(i, k) * (1 if k == 0 else -1)
+            side = candidate_side((travel[0], -travel[1]), [(ramp_dir[0], -ramp_dir[1])])
+            if side is None:
+                continue
+            # Use the same cross section at the seam, with a smooth opening
+            # toward the source ramp. Both profiles keep the mapped junction.
+            WJ[j][ej] = narrow['w']
+            narrow_ss = prof[j][0]
+            narrow_dist = narrow_ss if kj == 0 else narrow_ss[-1] - narrow_ss
+            WJ[j][narrow_dist < min(60., narrow_ss[-1] / 2)] = narrow['w']
+            distance = ss if k == 0 else ss[-1] - ss
+            widths, shift = merge_profile(distance, rd['w'], narrow['w'], side)
+            active = distance < ss[-1] / 2
+            WJ[i][active] = widths[active]
+            tangent = np.gradient(pts, axis=0)
+            tangent /= np.maximum(np.linalg.norm(tangent, axis=1)[:, None], 1e-9)
+            pts += np.column_stack([-tangent[:, 1], tangent[:, 0]]) * shift[:, None]
+            seam_tangent = travel + end_dir(j, kj) * (1 if kj == 0 else -1)
+            seam_tangent /= np.linalg.norm(seam_tangent)
+            normal = np.array([-seam_tangent[1], seam_tangent[0]])
+            SEAM_NORMALS[i, k] = SEAM_NORMALS[j, kj] = normal
+            merge_count += 1
+    prof = [(np.r_[0., np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))], pts, lvl)
+            for _, pts, lvl in prof]
+print('source-connected highway lane transitions', merge_count, flush=True)
 
 
-def taper_poly(pts, wj, flat0=False, flat1=False):
+def taper_poly(pts, wj, flat0=False, flat1=False, end_normals=(None, None)):
     """a road's ground shape with its width changing along it (round ends, like the plain buffer; square where a lane is
     added at a ramp: RAMPSIDE)"""
     if np.ptp(wj) <= 0.05 and not (flat0 or flat1): return LineString(pts).buffer(float(wj[0]) / 2, cap_style='round', join_style='round', quad_segs=3)
     d = np.gradient(pts, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9); nrm = np.column_stack([-d[:, 1], d[:, 0]])
+    if end_normals[0] is not None: nrm[0] = end_normals[0]
+    if end_normals[1] is not None: nrm[-1] = end_normals[1]
     hw = (wj / 2)[:, None]; A = pts + nrm * hw; B = pts - nrm * hw
     parts = [Polygon(np.vstack([A, B[::-1]])).buffer(0)] + ([] if flat0 else [Point(pts[0]).buffer(float(wj[0]) / 2, quad_segs=3)]) + ([] if flat1 else [Point(pts[-1]).buffer(float(wj[-1]) / 2, quad_segs=3)])
     # (each segment as its own quad too, so a tight bend can't fold the outline)
@@ -745,7 +778,9 @@ if os.environ.get('MAPKOON_REFERENCE_ASPHALT') == '1':
 
 def reference_poly(i,pts,wj,ix=None,flat0=False,flat1=False):
     if i not in CURB_OFFSETS:
-        return taper_poly(pts,wj,flat0,flat1)
+        normals = (SEAM_NORMALS.get((i, 0)) if flat0 else None,
+                   SEAM_NORMALS.get((i, 1)) if flat1 else None)
+        return taper_poly(pts, wj, flat0, flat1, normals)
     a,b=CURB_OFFSETS[i]
     if ix is not None: a,b=a[ix],b[ix]
     d=np.gradient(pts,axis=0)
@@ -772,11 +807,13 @@ def box_(cx, cz, ux, uz, a, b, y0, y1):
     return P, I + [4, 5, 6, 4, 6, 7, 0, 2, 1, 0, 3, 2]
 
 
-def offset_strip(pts, hh, half, y0, col, lname, side_col=None):
+def offset_strip(pts, hh, half, y0, col, lname, side_col=None, end_normals=(None, None)):
     """a 3D ribbon along pts, at heights hh, half width 'half'; with deck sides when lifted"""
     n = len(pts)
     if n < 2: return
     d = np.gradient(pts, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9); nx, nz = -d[:, 1], d[:, 0]
+    if end_normals[0] is not None: nx[0], nz[0] = end_normals[0]
+    if end_normals[1] is not None: nx[-1], nz[-1] = end_normals[1]
     hv = np.broadcast_to(np.asarray(half, dtype=float), (n,))[:, None]; half = float(hv.mean())   # (one width, or one per point)
     L = pts + np.column_stack([nx, nz]) * hv; R = pts - np.column_stack([nx, nz]) * hv
     for k0 in range(0, n - 1, 60):   # chunks, each in the tile of its start
@@ -858,7 +895,7 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
             cur = []
     if len(cur) > 1: runs.append(cur)
     for ix in runs:
-        flat_parts['drive' if rd['sub'] in ('driveway', 'parking_aisle', 'alley') else 'road'].append(reference_poly(_ri, pts[ix], wj[ix], ix, ix[0] == 0 and (_ri, 0) in FLATEND, ix[-1] == len(ss) - 1 and (_ri, 1) in FLATEND))
+        flat_parts['drive' if rd['sub'] in ('driveway', 'parking_aisle', 'alley') else 'road'].append(reference_poly(_ri, pts[ix], wj[ix], ix, ix[0] == 0 and (_ri, 0) in SEAM_NORMALS, ix[-1] == len(ss) - 1 and (_ri, 1) in SEAM_NORMALS))
         if rd['sub'] not in ('driveway', 'parking_aisle', 'alley') and rd['cls'] not in ('service', 'living_street', 'unknown'):
             GROUND_PIECES.append((rd['cls'], rd['sub'], pts[ix], wj[ix]))
     # lifted pieces (with a little overlap into the ground pieces)
@@ -868,7 +905,10 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
             j = i
             while j < len(ss) and up[j]: j += 1
             a, b = max(0, i - 1), min(len(ss), j + 1)
-            offset_strip(pts[a:b], h[a:b], wj[a:b] / 2, 0.06, ASPH, 'road', side_col=[150, 154, 162])
+            normals = (SEAM_NORMALS.get((_ri, 0)) if a == 0 else None,
+                       SEAM_NORMALS.get((_ri, 1)) if b == len(ss) else None)
+            offset_strip(pts[a:b], h[a:b], wj[a:b] / 2, 0.06, ASPH, 'road',
+                         side_col=[150, 154, 162], end_normals=normals)
             rd.setdefault('lifted', []).append((a, b))
             if max(h[a:b]) > 3: lifted_parts.append(LineString(pts[a:b]).buffer(rd['w'] / 2 + 1.5, cap_style='flat'))
             i = j
@@ -1271,7 +1311,7 @@ RANK = {'motorway': 9, 'trunk': 8, 'primary': 7, 'secondary': 6, 'tertiary': 5, 
 SURF = []; SURF_I = []
 for i, (rd, (ss, pts, lvl)) in enumerate(zip(roads, prof)):
     if len(pts) < 2: continue
-    SURF.append(LineString(pts).buffer(0.5, cap_style='flat').union(reference_poly(i, pts, WJ[i]).buffer(-0.15))); SURF_I.append(i)
+    SURF.append(LineString(pts).buffer(0.5, cap_style='flat').union(reference_poly(i, pts, WJ[i], flat0=(i, 0) in SEAM_NORMALS, flat1=(i, 1) in SEAM_NORMALS).buffer(-0.15))); SURF_I.append(i)
 SURF_T = STRtree(SURF)
 PLINE = [LineString(p) if len(p) >= 2 else None for (_, p, _) in prof]
 PAINT = []   # (road, painted solid line, height): for the check below
@@ -1901,6 +1941,7 @@ def draw_cross(g, st, y=0.0):
 
 
 ncw = Counter(); used = set()
+crossing_asphalt = road_u.buffer(0.5)
 for r in seg:
     if not (r['class'] in ('footway', 'cycleway', 'path') and r.get('subclass') in ('crosswalk', 'cycle_crossing')) or r['g'].geom_type != 'LineString': continue
     g = r['g']
@@ -1915,7 +1956,7 @@ for r in seg:
         if o and 'ln' not in o: st = cross_style(o); known = True
     ncw[st or ('unmarked' if known else 'unknown')] += 1
     if not st: continue
-    on = g.intersection(road_u.buffer(0.5))
+    on = g.intersection(crossing_asphalt)
     for part in (on.geoms if hasattr(on, 'geoms') else [on]):
         if part.geom_type == 'LineString' and part.length >= 2: draw_cross(part, st)
 # painted crossing points with no crosswalk way: drawn straight across the road they sit on
@@ -2414,11 +2455,10 @@ for k, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, NAV_PROF if VISUAL_MERGE 
            'p': [round(float(v), 2) for xy in pts for v in xy], 'h': [round(float(v), 2) for v in h]}
     # Optional per-vertex width profile: same geometry used by asphalt and paint.
     # Older navigation clients ignore this additive field.
-    if os.environ.get('MAPKOON_PRESERVE_CENTERLINE') == '1':
-        widths = [round(float(v), 2) for v in (NAV_WJ[k] if VISUAL_MERGE else WJ[k])]
-        assert len(widths) == len(pts) and all(math.isfinite(v) and v > 0 for v in widths)
-        if max(widths)-min(widths) > 0.05:
-            rec['wp'] = widths
+    widths = [round(float(v), 2) for v in (NAV_WJ[k] if VISUAL_MERGE else WJ[k])]
+    assert len(widths) == len(pts) and all(math.isfinite(v) and v > 0 for v in widths)
+    if any(abs(w - rec['w']) > 0.005 for w in widths):
+        rec['wp'] = widths
     # a road goes in every owned tile it passes through, so the car always finds the roads around it
     tks = {tile_of(x, z) for x, z in pts}
     mine = [t for t in tks if owned(t)]

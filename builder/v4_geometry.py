@@ -31,3 +31,42 @@ def round_corners(points, radius=12.0, max_deviation=0.75, step=1.0):
             out.append(tuple((1-t)**2*x+2*t*(1-t)*y+t*t*z for x,y,z in zip(start,b,end)))
     out.append(p[-1])
     return out
+
+
+def sample_stations(line, regular, controls):
+    """Keep the source bends and fractional controls in the sampled line."""
+    import numpy as np
+
+    xy = np.asarray(line.coords)[:, :2]
+    vertices = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    anchors = np.sort(np.r_[np.clip(vertices, 0, line.length),
+                            np.asarray(controls) * line.length])
+    anchors = anchors[np.r_[True, np.diff(anchors) > 1e-6]]
+    nearest = np.searchsorted(anchors, regular)
+    left = anchors[np.maximum(nearest - 1, 0)]
+    right = anchors[np.minimum(nearest, len(anchors) - 1)]
+    regular = regular[np.minimum(abs(regular - left), abs(regular - right)) >= 0.25]
+    stations = np.sort(np.r_[anchors, regular])
+    stations[-1] = line.length
+    return stations
+
+
+def merge_profile(distance, wide, narrow, side):
+    """Open the extra road width toward the ramp, then return to the source line.
+
+    Distances start at the common junction. Both width and offset settle
+    before the opposite half of the road, where another junction may start.
+    """
+    import numpy as np
+
+    reach = min(200., float(np.max(distance)) / 2)
+    opening = min(80., reach / 2)
+
+    def smooth(value):
+        t = np.clip(value, 0., 1.)
+        return t * t * (3 - 2 * t)
+
+    gain = (wide - narrow) * smooth(distance / opening)
+    direction = 1 if side == 'right' else -1  # local coordinates are east/south
+    shift = direction * gain / 2 * (1 - smooth((distance - opening) / (reach - opening)))
+    return narrow + gain, shift
