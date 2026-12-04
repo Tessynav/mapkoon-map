@@ -173,23 +173,42 @@ def widths(roads, U, step=5.0, keep_end=6.0, log=print):
     ends = {}
     for i, rd in enumerate(roads):
         c = rd['g'].coords
-        for k, p in ((0, c[0]), (1, c[-1])): ends.setdefault((round(p[0]), round(p[1])), []).append((i, k))
+        for k, p in ((0, c[0]), (1, c[-1])):
+            ends.setdefault((round(p[0], 1), round(p[1], 1)), []).append((i, k))
 
     def dirv(i, k):
-        c = np.array(roads[i]['g'].coords); a, b = (c[0], c[min(3, len(c) - 1)]) if k == 0 else (c[-1], c[max(-4, -len(c))])
+        c = np.array(roads[i]['g'].coords)
+        a, b = (c[0], c[min(3, len(c) - 1)]) if k == 0 else (c[-1], c[max(-4, -len(c))])
         v = b - a; n = np.hypot(*v); return v / n if n else v
+
     filled = 0
     for _ in range(4):
+        updates = {}
         for i, rd in enumerate(roads):
-            if rd.get('wsrc') or rd['cls'] not in CAP or rd['sub'] in ('driveway', 'parking_aisle', 'alley'): continue
-            c = rd['g'].coords; best = None
+            if (rd.get('wsrc') or not rd.get('nm') or rd['cls'] not in CAP
+                or rd['sub'] in ('driveway', 'parking_aisle', 'alley', 'link')):
+                continue
+            c = rd['g'].coords
+            candidates = set()
             for k, p in ((0, c[0]), (1, c[-1])):
-                for j, kj in ends.get((round(p[0]), round(p[1])), []):
+                for j, kj in ends.get((round(p[0], 1), round(p[1], 1)), []):
                     o = roads[j]
-                    if j == i or o.get('wsrc') not in ('city', 'city-next') or o['cls'] != rd['cls'] or o['ow'] != rd['ow']: continue
-                    if float(np.dot(dirv(i, k), dirv(j, kj))) > -0.9: continue      # (not straight on)
-                    best = o['w'] if best is None else (best + o['w']) / 2
-            if best is not None: rd['w'] = best; rd['wsrc'] = 'city-next'; filled += 1
+                    if (j == i or o.get('wsrc') not in ('city', 'city-next') or o.get('nm') != rd['nm']
+                        or o['cls'] != rd['cls'] or o['ow'] != rd['ow'] or o['sub'] != rd['sub']):
+                        continue
+                    if (rd.get('ln') and o.get('ln') and rd['ln'] != o['ln']) or (rd['ow'] and k == kj):
+                        continue
+                    if float(np.dot(dirv(i, k), dirv(j, kj))) <= -0.9:
+                        candidates.add(j)
+            widths = [roads[j]['w'] for j in sorted(candidates)]
+            if widths and max(widths) - min(widths) <= 1.0:
+                updates[i] = round(sum(widths) / len(widths), 1)
+        if not updates:
+            break
+        for i, width in updates.items():
+            roads[i]['w'] = width
+            roads[i]['wsrc'] = 'city-next'
+        filled += len(updates)
     if filled: log('city widths: %d more short pieces given the width of the street they continue' % filled)
     if stats:
         st = np.array(stats)
