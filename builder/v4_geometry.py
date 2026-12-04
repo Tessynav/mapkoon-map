@@ -124,3 +124,24 @@ def tile_runs(points, tile_size, max_segments=60):
         owner = tile
     if owner is not None:
         yield start, len(points), owner
+
+
+def fixed_speed_limit(rules):
+    """Return a single explicit km/h limit only when it covers the whole road."""
+    limits = set()
+    whole_road = False
+    for rule in rules:
+        if rule.get('when') or rule.get('is_max_speed_variable'):
+            return None
+        speed = rule.get('max_speed')
+        if not speed:
+            continue
+        value = speed.get('value')
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+            return None
+        unit = speed.get('unit')
+        if unit not in ('km/h', 'mph'):
+            return None
+        limits.add(round(value * 1.609344 if unit == 'mph' else value))
+        whole_road |= (rule.get('between') or [0., 1.]) == [0., 1.]
+    return next(iter(limits)) if whole_road and len(limits) == 1 else None

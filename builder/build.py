@@ -13,7 +13,7 @@ from shapely.geometry import LineString, Polygon, MultiPolygon, box, Point
 from shapely.ops import unary_union, substring
 from lane_transition import candidate_side
 from road_topology import part_connectors, projected_fraction
-from v4_geometry import approach_profile, lane_sections, merge_profile, sample_stations, tile_runs
+from v4_geometry import fixed_speed_limit, approach_profile, lane_sections, merge_profile, sample_stations, tile_runs
 import mapbox_earcut as earcut
 
 ap = argparse.ArgumentParser()
@@ -237,6 +237,7 @@ for r in seg:
     if sub == 'link' and r['class'] == 'motorway': w = 6
     acc = jl(r.get('access_restrictions')) or []
     ow = any(a.get('access_type') == 'denied' and (a.get('when') or {}).get('heading') == 'backward' and not (a.get('when') or {}).get('mode') for a in acc)
+    speed_limit = fixed_speed_limit(jl(r.get('speed_limits')) or [])
     lv = jl(r.get('level_rules')) or []; fl = jl(r.get('road_flags')) or []
     w0_ = w
     # (Nov 30, week plan: v3 had 3 lanes on the A-15 south where OpenStreetMap says 2) one Overture road is often made of
@@ -258,7 +259,7 @@ for r in seg:
             nosm += 1; ln = o.get('ln') or 0; lf = o.get('lf') or 0; lb = o.get('lb') or 0
             if 2 < (o.get('wd') or 0) < 40: w = o['wd']
         roads.append(dict(g=g_, cls=r['class'], sub=sub, w=w, ow=ow, lv=sub_rules(lv, a_, b_), fl=sub_rules(fl, a_, b_), id=r['id'] if k_ == 0 else '%s~%d' % (r['id'], k_),
-                          nm=(r.get('names') or {}).get('primary'), ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=wid_ is not None,
+                          nm=(r.get('names') or {}).get('primary'), speed_limit=speed_limit, ln=ln, lf=lf, lb=lb, osm=bool(o), osmsrc=wid_ is not None,
                           lm=(o or {}).get('lm', 1), bk=(o or {}).get('bk', ''), tl=(o or {}).get('tl', '')))
         parts = part_connectors(r['id'], connectors, a_, b_)
         roads[-1]['connectors'] = parts
@@ -1331,6 +1332,7 @@ npath = 0
 for r in seg:
     c = r['class']
     if c not in PATHW or r.get('subclass') in ('sidewalk', 'crosswalk', 'cycle_crossing') or r['g'].geom_type != 'LineString': continue
+    speed_limit = fixed_speed_limit(jl(r.get('speed_limits')) or [])
     lv = jl(r.get('level_rules')) or []; fl = jl(r.get('road_flags')) or []
     bridge = any('is_bridge' in (f.get('values') or []) for f in fl)
     if lv and not bridge: continue                      # (inside buildings, under stations: not drawn)
@@ -2272,12 +2274,53 @@ from shapely.strtree import STRtree
 SIGS = []; NLEG = [0, 0, 0]
 for r in inf:
     if r['g'].geom_type != 'Point': continue
-    k = {'street_lamp': 'lamp', 'traffic_signals': 'light', 'stop': 'stop'}.get(r['class'])
+    k = {'street_lamp': 'lamp', 'traffic_signals': 'light', 'stop': 'stop',
+         'give_way': 'yield', 'bus_stop': 'bus_stop'}.get(r['class'])
     if not k: continue
     x, z = r['g'].coords[0]
     pt = Point(x, z)
     if k == 'light': SIGS.append((x, z)); continue          # (placed per junction below)
     if k == 'lamp' and lifted_u.contains(pt): continue      # (the bridge has its own poles now)
+    if k == 'bus_stop':
+        # A mapped platform may sit on a road node. Only render the pole
+        # when the source point already locates it off the asphalt.
+        if not road_u.covers(pt) and not lifted_u.covers(pt):
+            props.setdefault(tile_of(x, z), []).append([k, round(x, 1), round(z, 1)])
+        continue
+    if k == 'yield':
+        # Face uniquely mapped one-way approaches. At ambiguous two-way
+        # locations the source point alone cannot identify a sign face.
+        approaches = []
+        for candidate in SURF_T.query(pt):
+            i = SURF_I[candidate]
+            line = PLINE[i]
+            if not roads[i]['ow'] or line.distance(pt) > 1.0:
+                continue
+            at = line.project(pt)
+            ss, points, _ = prof[i]
+            if np.interp(at, ss, H[i]) > .15:
+                continue
+            a = np.array(line.interpolate(max(0., at - 2.)).coords[0])
+            b = np.array(line.interpolate(min(ss[-1], at + 2.)).coords[0])
+            direction = b - a
+            length = np.linalg.norm(direction)
+            if length:
+                approaches.append((i, at, direction / length))
+        if len(approaches) != 1:
+            continue
+        i, at, (tx, tz) = approaches[0]
+        tags = dict(r.get('source_tags') or [])
+        if tags.get('direction') == 'backward':
+            continue
+        # Start on the driver's right edge and step to a clear shoulder.
+        center = PLINE[i].interpolate(at)
+        edge = np.interp(at, prof[i][0], WJ[i]) / 2
+        for setback in (0.8, 1.5, 2.5):
+            x, z = center.x - tz * (edge + setback), center.y + tx * (edge + setback)
+            if not road_u.covers(Point(x, z)) and not lifted_u.covers(Point(x, z)):
+                props.setdefault(tile_of(x, z), []).append([k, round(x, 1), round(z, 1), round(tx, 3), round(tz, 3)])
+                break
+        continue
     if road_u.contains(pt):
         # (stop signs are often mapped on the road's centre line: stand them at the kerb instead)
         q = nearest_points(road_u.boundary, pt)[0]; dx, dz = q.x - x, q.y - z; L = math.hypot(dx, dz) or 1
@@ -2539,6 +2582,8 @@ for k, (rd, (ss, pts, lvl), h) in enumerate(zip(roads, NAV_PROF if VISUAL_MERGE 
         rec['wp'] = widths
     if k in MERGE_LANES and not VISUAL_MERGE:
         rec['lp'] = [[round(float(v), 3) for v in row] for row in MERGE_LANES[k][:, ::-1]]
+    if rd['speed_limit'] is not None:
+        rec['kmh'] = rd['speed_limit']
     # a road goes in every owned tile it passes through, so the car always finds the roads around it
     tks = {tile_of(x, z) for x, z in pts}
     mine = [t for t in tks if owned(t)]

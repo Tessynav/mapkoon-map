@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from shapely.geometry import LineString
 
-from v4_geometry import approach_profile, lane_sections, merge_profile, sample_stations, tile_runs
+from v4_geometry import fixed_speed_limit, approach_profile, lane_sections, merge_profile, sample_stations, tile_runs
 
 
 class RoadProfileTests(unittest.TestCase):
@@ -60,6 +60,16 @@ class RoadProfileTests(unittest.TestCase):
         runs = list(tile_runs(points, 500., 2))
         self.assertEqual(runs, [(0, 3, (-1, 0)), (2, 5, (0, 0)), (4, 6, (0, 0)), (5, 7, (1, 0))])
         self.assertEqual([j for a, b, _ in runs for j in range(a, b - 1)], list(range(len(points) - 1)))
+
+    def test_speed_limit_requires_an_explicit_unconditional_whole_road_rule(self):
+        rule = {'max_speed': {'value': 80, 'unit': 'km/h'}}
+        self.assertEqual(fixed_speed_limit([rule]), 80)
+        for condition in ({'between': [0., .9]}, {'is_max_speed_variable': True},
+                          {'when': {'heading': 'forward'}}):
+            with self.subTest(condition=condition):
+                self.assertIsNone(fixed_speed_limit([{**rule, **condition}]))
+        self.assertIsNone(fixed_speed_limit([rule, {'max_speed': {'value': 50, 'unit': 'km/h'},
+                                                   'between': [.3, .6]}]))
 
 
 if __name__ == '__main__':
