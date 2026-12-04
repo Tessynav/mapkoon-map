@@ -8,6 +8,9 @@ on:
       region:
         description: 'Area to build (montreal or test)'
         default: 'montreal'
+      development_artifact_run_id:
+        description: 'Completed development run to deploy. Leave blank to build.'
+        required: false
   schedule:
     - cron: '23 7 25 * *'
 
@@ -25,7 +28,7 @@ env:
 
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/v4-geometry')
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/v4-geometry' && !inputs.development_artifact_run_id)
     runs-on: ubuntu-latest
     outputs:
       chunks: ${{ steps.p.outputs.chunks }}
@@ -221,3 +224,67 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@v4
         with: { artifact_name: 'pages-${{ github.run_attempt }}' }
+
+  cloudflare-development:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/v4-geometry' && inputs.development_artifact_run_id
+    runs-on: ubuntu-latest
+    environment: v4-development
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Verify completed regional artifact and stage release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_RUN: ${{ inputs.development_artifact_run_id }}
+        run: |
+          [[ "$ARTIFACT_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN" > run.json
+          jq -e '.head_branch == "dev/v4-geometry" and .name == "Build map" and .conclusion == "success"' run.json
+          MAP_SHA=$(jq -r .head_sha run.json)
+          git diff --exit-code "$MAP_SHA" HEAD -- builder
+          gh run download "$ARTIFACT_RUN" -n complete-development-map -D map
+          curl --fail --silent --show-error https://map.mapkoon.com/index.json -o production-coverage.json
+          git clone --depth 1 --single-branch --branch dev/v4-rebuild https://github.com/Tessynav/tessynav.github.io.git app
+          APP_SHA=$(git -C app rev-parse HEAD)
+          python3 .github/scripts/stage-v4.py map production-coverage.json app release.txt "$MAP_SHA" "$APP_SHA"
+      - name: Verify immutable R2 release before switching the test page
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.V4_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.V4_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          V4_R2_ACCOUNT_ID: ${{ vars.V4_R2_ACCOUNT_ID }}
+          V4_TEST_ORIGIN: ${{ vars.V4_TEST_ORIGIN }}
+        run: |
+          [[ -n "$AWS_ACCESS_KEY_ID" && -n "$AWS_SECRET_ACCESS_KEY" && "$V4_R2_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
+          [[ "$V4_TEST_ORIGIN" =~ ^https://v4-test[.][a-zA-Z0-9.-]+$ ]]
+          RELEASE=$(cat release.txt)
+          PREFIX="s3://mapkoon-v4-dev/releases/$RELEASE"
+          ORIGIN="https://$V4_R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          export AWS_RETRY_MODE=adaptive AWS_MAX_ATTEMPTS=10
+          for dir in map/t map/n app/v2/js app/v3; do
+            aws s3 sync "$dir/" "$PREFIX/$dir/" --endpoint-url "$ORIGIN" --cache-control 'public,max-age=31536000,immutable' --only-show-errors
+            PENDING=$(aws s3 sync "$dir/" "$PREFIX/$dir/" --endpoint-url "$ORIGIN" --dryrun)
+            test -z "$PENDING"
+          done
+          for file in map/index.json app/model3.glb; do
+            aws s3 cp "$file" "$PREFIX/$file" --endpoint-url "$ORIGIN" --cache-control 'public,max-age=31536000,immutable' --only-show-errors
+          done
+          WEB="$V4_TEST_ORIGIN/releases/$RELEASE"
+          curl --fail --silent --show-error "$WEB/map/index.json" -o live-index.json
+          cmp map/index.json live-index.json
+          for file in $(jq -r '[.tiles[0],.tiles[((.tiles|length)/2|floor)],.tiles[-1]][]|.[0:2]|join("_")' map/index.json); do
+            curl --fail --silent --show-error "$WEB/map/t/$file.bin.gz" -o probe.gz
+            cmp "map/t/$file.bin.gz" probe.gz
+          done
+          for file in $(jq -r '[.net[0],.net[-1]][]' map/index.json); do
+            curl --fail --silent --show-error "$WEB/map/n/$file.json.gz" -o probe.gz
+            cmp "map/n/$file.json.gz" probe.gz
+          done
+          curl --fail --silent --show-error "$WEB/app/v3/index.html" -o live-app.html
+          cmp app/v3/index.html live-app.html
+          aws s3 cp app/v3/index.html "s3://mapkoon-v4-dev/index.html" --endpoint-url "$ORIGIN" --content-type 'text/html; charset=utf-8' --cache-control 'no-store' --only-show-errors
+          curl --fail --silent --show-error "$V4_TEST_ORIGIN/index.html" -o stable-app.html
+          cmp app/v3/index.html stable-app.html
