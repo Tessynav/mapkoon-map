@@ -9,7 +9,7 @@ on:
         description: 'Area to build (montreal or test)'
         default: 'montreal'
       development_artifact_run_id:
-        description: 'Completed development run to deploy. Leave blank to build.'
+        description: 'Development run to deploy once complete. Leave blank to build.'
         required: false
   schedule:
     - cron: '23 7 25 * *'
@@ -20,7 +20,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: build-map-${{ github.ref_name }}
+  group: build-map-${{ github.ref_name }}-${{ inputs.development_artifact_run_id && 'release' || 'build' }}
   cancel-in-progress: false
 
 env:
@@ -229,20 +229,38 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/v4-geometry' && inputs.development_artifact_run_id
     runs-on: ubuntu-latest
     environment: v4-development
+    timeout-minutes: 345
     permissions:
       contents: read
       actions: read
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: Verify completed regional artifact and stage release
+      - name: Check isolated Cloudflare storage access
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.V4_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.V4_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          V4_R2_ACCOUNT_ID: ${{ vars.V4_R2_ACCOUNT_ID }}
+          V4_TEST_ORIGIN: ${{ vars.V4_TEST_ORIGIN }}
+        run: |
+          [[ -n "$AWS_ACCESS_KEY_ID" && -n "$AWS_SECRET_ACCESS_KEY" && "$V4_R2_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
+          [[ "$V4_TEST_ORIGIN" =~ ^https://v4-test[.][a-zA-Z0-9.-]+$ ]]
+          aws s3api list-objects-v2 --bucket mapkoon-v4-dev --max-keys 1 --query KeyCount \
+            --endpoint-url "https://$V4_R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+      - name: Wait for the regional build and stage release
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_RUN: ${{ inputs.development_artifact_run_id }}
         run: |
           [[ "$ARTIFACT_RUN" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN" > run.json
-          jq -e '.head_branch == "dev/v4-geometry" and .name == "Build map" and .conclusion == "success"' run.json
+          for poll in $(seq 1 240); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN" > run.json
+            jq -e '.head_branch == "dev/v4-geometry" and .name == "Build map"' run.json >/dev/null
+            if jq -e '.status == "completed"' run.json >/dev/null; then break; fi
+            sleep 60
+          done
+          jq -e '.conclusion == "success"' run.json >/dev/null
           MAP_SHA=$(jq -r .head_sha run.json)
           git diff --exit-code "$MAP_SHA" HEAD -- builder
           gh run download "$ARTIFACT_RUN" -n complete-development-map -D map
@@ -250,6 +268,12 @@ jobs:
           git clone --depth 1 --single-branch --branch dev/v4-rebuild https://github.com/Tessynav/tessynav.github.io.git app
           APP_SHA=$(git -C app rev-parse HEAD)
           python3 .github/scripts/stage-v4.py map production-coverage.json app release.txt "$MAP_SHA" "$APP_SHA"
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Install browser for release checks
+        run: |
+          npm install --no-save playwright@1.58.2
+          npx playwright install --with-deps chromium
       - name: Verify immutable R2 release before switching the test page
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.V4_R2_ACCESS_KEY_ID }}
@@ -285,6 +309,7 @@ jobs:
           done
           curl --fail --silent --show-error "$WEB/app/v3/index.html" -o live-app.html
           cmp app/v3/index.html live-app.html
+          node .github/scripts/smoke-v4.cjs "$WEB/app/v3/index.html" map/index.json
           aws s3 cp app/v3/index.html "s3://mapkoon-v4-dev/index.html" --endpoint-url "$ORIGIN" --content-type 'text/html; charset=utf-8' --cache-control 'no-store' --only-show-errors
           curl --fail --silent --show-error "$V4_TEST_ORIGIN/index.html" -o stable-app.html
           cmp app/v3/index.html stable-app.html
