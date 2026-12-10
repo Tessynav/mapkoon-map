@@ -260,6 +260,7 @@ except Exception as _e:
 # (Dec 1, replay of the Nov 30 drive: on the Champlain Bridge OpenStreetMap has 5 lanes but the City's outline gave
 # 12.9 m, so 5 lanes were squeezed into 2.6 m each and the car drove on the edge line) a measured width never makes a
 # road narrower than its mapped lanes need (3.3 m a lane on highways, 2.9 m elsewhere)
+from collections import defaultdict
 NWIDE = 0
 _LANEFIT = not os.environ.get('MAPKOON_NO_LANEFIT')
 for rd in roads:
@@ -268,6 +269,28 @@ for rd in roads:
     need = ln * (3.3 if rd['cls'] in ('motorway', 'trunk') else 2.9)
     if _LANEFIT and rd['w'] < need - 0.3: rd['w'] = round(need, 1); NWIDE += 1
 print('roads widened to fit their mapped lanes', NWIDE, flush=True)
+# (Dec 9, Mazen's drive: the exit on the A-10 at Brossard had an inward spike) a short piece of a road mapped with fewer
+# lanes than the pieces on both sides (a 13 m piece of 4 lanes between two pieces of 5) pinched the road in. A short piece that
+# is narrower than BOTH neighbours of the same road now takes the narrower neighbour's width and lanes. Switch: MAPKOON_NO_PINCH
+NPINCH = 0
+if not os.environ.get('MAPKOON_NO_PINCH'):
+    _CH = defaultdict(list)
+    for _i, rd in enumerate(roads):
+        _b, _, _k = str(rd['id']).partition('~'); _CH[(_b, rd['cls'])].append((int(_k or 0), _i))
+    for _lst in _CH.values():
+        if len(_lst) < 3: continue
+        _lst.sort()
+        for _p in range(1, len(_lst) - 1):
+            (k0, i0), (k1, i1), (k2, i2) = _lst[_p - 1], _lst[_p], _lst[_p + 1]
+            if k1 != k0 + 1 or k2 != k1 + 1: continue
+            r0, r1, r2 = roads[i0], roads[i1], roads[i2]
+            if r1['g'].length > 60 or r1['sub'] != r0['sub'] or r1['sub'] != r2['sub'] or r1['ow'] != r0['ow'] or r1['ow'] != r2['ow']: continue
+            wn = min(r0['w'], r2['w'])
+            if r1['w'] < wn - 0.5:
+                r1['w'] = wn
+                if r1.get('ln') and r0.get('ln') and r2.get('ln'): r1['ln'] = min(r0['ln'], r2['ln'])
+                NPINCH += 1
+print('short narrow pieces widened to their neighbours', NPINCH, flush=True)
 
 STEP = 4.0; RAMP = 90.0; LH = 6.5   # sampling (m), ramp length (m), height per level (m)
 
