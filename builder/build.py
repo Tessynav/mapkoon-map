@@ -292,32 +292,6 @@ if not os.environ.get('MAPKOON_NO_PINCH'):
                 NPINCH += 1
 print('short narrow pieces widened to their neighbours', NPINCH, flush=True)
 
-# (Dec 13, Mazen's drive: "on almost every exit the road is not straight") the centre line of a highway or an exit is a few points
-# joined by straight pieces, so it bends in sharp corners where the mapper put a point. The corners of those roads are now rounded
-# (two rounds of corner cutting; the two ends stay where they are, so the pieces still meet). Roads that are already finely
-# drawn (a point every few metres) and roads with no real corner are left alone. Switch: MAPKOON_NO_SMOOTH
-NSMOOTH = 0; MAXMOVE = 0.0
-if not os.environ.get('MAPKOON_NO_SMOOTH'):
-    from shapely.geometry import LineString as _LS
-    for rd in roads:
-        if not (rd['cls'] in ('motorway', 'trunk', 'primary') or rd['sub'] == 'link'): continue
-        _c = np.array(rd['g'].coords)[:, :2]
-        if len(_c) < 3 or rd['g'].length / (len(_c) - 1) < 8: continue
-        _d = np.diff(_c, axis=0); _a = np.arctan2(_d[:, 1], _d[:, 0]); _t = np.abs((np.diff(_a) + np.pi) % (2 * np.pi) - np.pi)
-        if _t.max() < np.radians(5): continue
-        _p = _c
-        for _ in range(2):
-            _q = [_p[0]]
-            for _i in range(len(_p) - 1):
-                _q.append(0.75 * _p[_i] + 0.25 * _p[_i + 1]); _q.append(0.25 * _p[_i] + 0.75 * _p[_i + 1])
-            _q.append(_p[-1]); _p = np.array(_q)
-        _g2 = _LS(_p)
-        _mv = max(_g2.distance(__import__('shapely').geometry.Point(x, y)) for x, y in _c)
-        MAXMOVE = max(MAXMOVE, _mv)
-        if _mv > 6: continue                       # never moves a road far from where it is mapped
-        rd['g'] = _g2; NSMOOTH += 1
-print('highway and exit centre lines with their corners rounded', NSMOOTH, '| most any original point moved (m)', round(MAXMOVE, 2), flush=True)
-
 STEP = 4.0; RAMP = 90.0; LH = 6.5   # sampling (m), ramp length (m), height per level (m)
 
 
