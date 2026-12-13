@@ -650,6 +650,7 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
 # (step 2) railways: the REM and train tracks, with a ballast bed and two rails; lifted on their own deck (viaducts, the
 # Champlain Bridge) by their levels; the REM gets its overhead-line poles. Subways and tunnel parts are not drawn.
 STEEL = [92, 94, 100]; BALLAST = [118, 112, 104]
+_NORAILMATCH = bool(os.environ.get('MAPKOON_NO_RAILMATCH'))   # test switch: rail ends match only on the same rounded point
 _NORAILFIX = bool(os.environ.get('MAPKOON_NO_RAILFIX'))   # test switch: the old rail heights
 # (Dec 1, his photo on the A-10: the REM in the median climbed up beside the overpass) the data has short rail
 # "bridges" (20-76 m) along the A-10 that cross no road at all; each lifted the track 6.5 m. A short rail bridge now
@@ -727,13 +728,31 @@ for _pass in range(0 if _NORAILFIX else 4):
         for k in (0, -1):
             if skip[k]: continue
             key = (round(pts[k][0]), round(pts[k][1])); EH[key] = max(EH.get(key, 0.0), float(hh[k]))
+    # (Dec 12, his flag on the Champlain Bridge, Brossard side) two REM pieces that meet within a few metres, not on
+    # the very same rounded point, kept their own heights: the track stepped up 7 m. Ends within 8 m share the highest
+    _ENDS = []
+    for r, pts, hh, skip, nm in RSEG:
+        for k in (0, -1):
+            if not skip[k]: _ENDS.append((pts[k][0], pts[k][1], float(hh[k])))
+    _EG = defaultdict(list)
+    for _x, _z, _h in _ENDS: _EG[(int(_x // 8), int(_z // 8))].append((_x, _z, _h))
+    def _near_h(x, z, own):
+        best = own
+        for _a in (-1, 0, 1):
+            for _b in (-1, 0, 1):
+                for _x, _z, _h in _EG.get((int(x // 8) + _a, int(z // 8) + _b), ()):
+                    if (_x - x) ** 2 + (_z - z) ** 2 < 64 and _h > best: best = _h
+        return best
+    def _eh(p):
+        v = EH.get((round(p[0]), round(p[1])), 0.0)
+        return v if _NORAILMATCH else max(v, _near_h(p[0], p[1], 0.0))
     for r, pts, hh, skip, nm in RSEG:
         seglen = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
-        e0 = EH.get((round(pts[0][0]), round(pts[0][1])), 0.0); e1 = EH.get((round(pts[-1][0]), round(pts[-1][1])), 0.0)
+        e0 = _eh(pts[0]); e1 = _eh(pts[-1])
         if seglen[-1] < 400 and min(e0, e1) > 0.3 and not skip.any():   # a short ground piece between two raised ones
             new = np.maximum(hh, min(e0, e1)); NRAILFIX += int(np.sum(new > hh + 0.05)); hh[:] = new
         for k in (0, -1):
-            e = EH.get((round(pts[k][0]), round(pts[k][1])), 0.0)
+            e = _eh(pts[k])
             if e > hh[k] + 0.05:
                 dist = seglen if k == 0 else seglen[-1] - seglen
                 new = np.maximum(hh, e - dist * RGRADE)
