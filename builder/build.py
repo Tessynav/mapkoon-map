@@ -651,6 +651,7 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
 # Champlain Bridge) by their levels; the REM gets its overhead-line poles. Subways and tunnel parts are not drawn.
 STEEL = [92, 94, 100]; BALLAST = [118, 112, 104]
 _NORAILMATCH = bool(os.environ.get('MAPKOON_NO_RAILMATCH'))   # test switch: rail ends match only on the same rounded point
+_NOREMJOIN = bool(os.environ.get('MAPKOON_NO_REMJOIN'))   # test switch: the REM descent goes to the ground
 _NORAILFIX = bool(os.environ.get('MAPKOON_NO_RAILFIX'))   # test switch: the old rail heights
 # (Dec 1, his photo on the A-10: the REM in the median climbed up beside the overpass) the data has short rail
 # "bridges" (20-76 m) along the A-10 that cross no road at all; each lifted the track 6.5 m. A short rail bridge now
@@ -715,7 +716,9 @@ for r in seg:
         for i, (x, z) in enumerate(pts):
             t_ = landmarks.ch_height(x)
             if t_ is not None and hh[i] > 0.15 and bx0 < x < bx1 and bz0 < z < bz1:
-                hh[i] = landmarks.ch_down(x) if x >= landmarks.CH_X2 else max(hh[i], t_)
+                # (Dec 12, his flag on the Brossard side) the descent used to go to the ground at 5690 while the REM viaduct
+                # beyond x 5560 stays at its own 10 m: the track stepped up 7 m there. It now comes down to the viaduct
+                hh[i] = ((landmarks.ch_down(x) if _NOREMJOIN else max(landmarks.ch_down(x), hh[i])) if x >= landmarks.CH_X2 else max(hh[i], t_))
     RSEG.append((r, pts, hh, skip, nm))
 # (Dec 1, his photo of the REM along the A-10: the viaduct jumped up and down in steps of several metres and the two
 # tracks sat at different heights; each piece of track got its height on its own, so a bridge piece ending at 6.5 m met
