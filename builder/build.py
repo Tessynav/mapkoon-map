@@ -484,6 +484,7 @@ print('road pieces with a tapered width', sum(1 for v, rd in zip(WJ, roads) if n
 # 200 m), both pieces keep their own widths there and meet with square ends: the far edge runs straight and the
 # extra lane starts where the ramp comes in
 NSHIFT = 0; FLATEND = set()
+_NOSMOOTHOPEN = bool(os.environ.get('MAPKOON_NO_SMOOTHOPEN'))   # test switch: the old abrupt lane opening
 try:
     for i, rd in enumerate(roads):
         if rd['cls'] not in ('motorway', 'trunk', 'primary') or rd['sub'] == 'link' or not rd['ow']: continue
@@ -502,11 +503,20 @@ try:
             d = np.gradient(pts, axis=0); d /= (np.linalg.norm(d, axis=1)[:, None] + 1e-9); nrm = np.column_stack([-d[:, 1], d[:, 0]])
             e = 0 if k == 0 else len(pts) - 1
             side = 1.0 if float(np.dot(q - pts[e], nrm[e])) > 0 else -1.0
-            L = ss[-1]; dist = ss if k == 0 else (L - ss); OPEN = min(80.0, L * 0.4); BACK = min(200.0, max(1.0, L - OPEN))
-            # the extra lane opens over ~80 m (width from the narrow road's to its own), the far edge straight;
-            # then the road eases back onto its own centre line over up to 200 m
-            wv = roads[j]['w'] + dw * np.clip(dist / OPEN, 0, 1)
-            sh = np.where(dist <= OPEN, (wv - roads[j]['w']) / 2, (dw / 2) * np.clip(1 - (dist - OPEN) / BACK, 0, 1)) * side
+            L = ss[-1]; dist = ss if k == 0 else (L - ss)
+            if _NOSMOOTHOPEN:
+                OPEN = min(80.0, L * 0.4); BACK = min(200.0, max(1.0, L - OPEN))
+                wv = roads[j]['w'] + dw * np.clip(dist / OPEN, 0, 1)
+                sh = np.where(dist <= OPEN, (wv - roads[j]['w']) / 2, (dw / 2) * np.clip(1 - (dist - OPEN) / BACK, 0, 1)) * side
+            else:
+                # (Dec 17, the exit kinks: the opening and the easing back met at a corner, and on a short piece the whole thing
+                # happened within ~20 m.) The extra lane opens over up to 110 m with an S-curve (the edge leaves the narrow
+                # road tangent, and arrives parallel), then the road eases back onto its own centre line with another S-curve.
+                OPEN = min(110.0, L * 0.5); BACK = min(250.0, max(1.0, L - OPEN))
+                _ss = lambda t: t * t * (3 - 2 * t)
+                tO = np.clip(dist / OPEN, 0, 1); tB = np.clip((dist - OPEN) / BACK, 0, 1)
+                wv = roads[j]['w'] + dw * _ss(tO)
+                sh = np.where(dist <= OPEN, (wv - roads[j]['w']) / 2, (dw / 2) * (1 - _ss(tB))) * side
             pts += nrm * sh[:, None]
             WJ[i] = np.where(dist <= OPEN, wv, WJ[i])
             FLATEND.add((i, k)); FLATEND.add((j, kj))
@@ -515,6 +525,7 @@ try:
 except Exception as _e:
     print('ramp-side lanes skipped:', _e, flush=True)
 print('highway pieces widened on the ramp side', NSHIFT, flush=True)
+
 
 
 def taper_poly(pts, wj, flat0=False, flat1=False):
@@ -619,6 +630,8 @@ def offset_strip(pts, hh, half, y0, col, lname, side_col=None):
 # ground-level road shapes are merged (clean junctions); lifted parts are ribbons
 ASPH = [58, 61, 68]
 flat_parts = {k: [] for k in ('road', 'drive')}
+POLYD = []
+LIFT_ALL = []   # footprints of every raised road piece (trees must not stand under or through them)
 GROUND_PIECES = []
 lifted_parts = []
 for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
@@ -633,6 +646,11 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
     if len(cur) > 1: runs.append(cur)
     for ix in runs:
         flat_parts['drive' if rd['sub'] in ('driveway', 'parking_aisle', 'alley') else 'road'].append(taper_poly(pts[ix], wj[ix], ix[0] == 0 and (_ri, 0) in FLATEND, ix[-1] == len(ss) - 1 and (_ri, 1) in FLATEND))
+        if os.environ.get('MK_POLYDUMP'):
+            _P = flat_parts['drive' if rd['sub'] in ('driveway', 'parking_aisle', 'alley') else 'road'][-1]
+            _dx, _dz = [float(v) for v in os.environ['MK_POLYDUMP'].split(',')[:2]]
+            if _P.distance(Point(_dx, _dz)) < 150:
+                POLYD.append(dict(i=_ri, c=rd['cls'], s=rd['sub'], w=float(rd['w']), flat=[(_ri, 0) in FLATEND, (_ri, 1) in FLATEND], wj=[round(float(v), 1) for v in wj[ix]], pts=pts[ix].round(1).tolist(), poly=[list(g.exterior.coords) for g in (_P.geoms if hasattr(_P, 'geoms') else [_P]) if hasattr(g, 'exterior')]))
         if rd['sub'] not in ('driveway', 'parking_aisle', 'alley') and rd['cls'] not in ('service', 'living_street', 'unknown'):
             GROUND_PIECES.append((rd['cls'], rd['sub'], pts[ix], wj[ix]))
     # lifted pieces (with a little overlap into the ground pieces)
@@ -644,9 +662,11 @@ for _ri, (rd, (ss, pts, lvl), h, wj) in enumerate(zip(roads, prof, H, WJ)):
             a, b = max(0, i - 1), min(len(ss), j + 1)
             offset_strip(pts[a:b], h[a:b], wj[a:b] / 2, 0.06, ASPH, 'road', side_col=[150, 154, 162])
             rd.setdefault('lifted', []).append((a, b))
+            LIFT_ALL.append(LineString(pts[a:b]).buffer(float(np.max(wj[a:b])) / 2 + 2.5, cap_style='flat'))
             if max(h[a:b]) > 3: lifted_parts.append(LineString(pts[a:b]).buffer(rd['w'] / 2 + 1.5, cap_style='flat'))
             i = j
         else: i += 1
+if os.environ.get('MK_POLYDUMP'): json.dump(POLYD, open('/tmp/polyd_%s.json' % os.environ.get('MK_POLYTAG', 'x'), 'w'))
 # (step 2) railways: the REM and train tracks, with a ballast bed and two rails; lifted on their own deck (viaducts, the
 # Champlain Bridge) by their levels; the REM gets its overhead-line poles. Subways and tunnel parts are not drawn.
 STEEL = [92, 94, 100]; BALLAST = [118, 112, 104]
@@ -2047,10 +2067,18 @@ try:
     landf = load('land')
 except FileNotFoundError:
     landf = []
+LIFT_U = unary_union(LIFT_ALL) if (LIFT_ALL and not os.environ.get('MAPKOON_NO_TREEFIX')) else None
+if LIFT_U is not None:
+    from shapely.prepared import prep as _prep
+    LIFT_P = _prep(LIFT_U)
+NTREECUT = [0]
+
+
 def put_tree(x, z, kind):
     global ntree
     pt = Point(x, z)
     if road_u.contains(pt): return
+    if LIFT_U is not None and LIFT_P.contains(pt): NTREECUT[0] += 1; return
     props.setdefault(tile_of(x, z), []).append([kind, round(x, 1), round(z, 1), random.randint(0, 99)]); ntree += 1
 for r in landf:
     g = r['g']; c = r.get('class')
@@ -2081,11 +2109,12 @@ try:
             g3 = (int(x // 3), int(z // 3))
             if any(math.hypot(q[1] - x, q[2] - z) < 3 for a in (-1, 0, 1) for b in (-1, 0, 1) for q in _have.get((g3[0] + a, g3[1] + b), [])): continue
             if road_u.contains(Point(x, z)): continue
+            if LIFT_U is not None and LIFT_P.contains(Point(x, z)): NTREECUT[0] += 1; continue
             # (size seed: small young trees stay small; the viewer scales crowns from this number)
             props.setdefault(tile_of(x, z), []).append(['tree', round(x, 1), round(z, 1), max(0, min(99, int(dh * 1.2)))]); NCT += 1
 except Exception as _e:
     print('city trees skipped:', _e, flush=True)
-print('trees', ntree, 'city trees added', NCT)
+print('trees', ntree, 'city trees added', NCT, 'trees removed from under raised roads', NTREECUT[0])
 
 # ---------------------------------------------------------------- write
 # Compact tile ('MK3Q', gzip): positions as int16 in 2 cm steps around the tile centre, colours u8, extra f32 only when used,
