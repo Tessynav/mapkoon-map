@@ -1309,6 +1309,8 @@ def barrier(P, Y, G=None):
 
 
 NBAR = 0
+NBARCUT = [0]
+BAR_ROAD = None if os.environ.get('MAPKOON_NO_BARFIX') else prep(road_u.buffer(-0.4))
 try:
     NBAR = 0
     for i in DIV:
@@ -1343,12 +1345,16 @@ try:
                 # (Nov 29, Mazen's drive on the A10: the wall left the median and crossed the lanes, black) only straight
                 # across to the other half (not diagonally at a road's end), and a jump of more than 6 m starts a new wall
                 if abs(float(np.dot(v, t_))) > 0.3: _flush(); continue
+                # (Dec 17, Mazen: "barriers in the middle of the road") where the middle of the gap lies on drawn asphalt (a road that
+                # was widened or shifted at an exit, or another road crossing), there is no median: no wall
+                if BAR_ROAD is not None and BAR_ROAD.contains(Point(float(c[0]), float(c[1]))): NBARCUT[0] += 1; (NBARCUT[0] <= 40 and print('audit: wall point on asphalt x=%.0f z=%.0f' % (c[0], c[1]), flush=True)); _flush(); continue
                 if run_P and float(np.hypot(*(c - run_P[-1]))) > 6.0: _flush()
                 run_P.append(c); run_Y.append((hi + hj) / 2); run_G.append(max(gap, 0))
             else: _flush()
         _flush()
 except Exception as _e:                                          # (a new step-2 piece never breaks a build)
     print('median barriers skipped:', _e, flush=True)
+print('barrier points dropped (on asphalt)', NBARCUT[0], flush=True)
 print('highway median barriers', NBAR, 'highway halves checked', sum(1 for i in DIV if roads[i]['cls'] in ('motorway', 'trunk')), flush=True)
 
 if os.environ.get('MK_DBGXY'):
