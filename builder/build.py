@@ -249,12 +249,13 @@ for r in seg:
         if k_: NSPLIT[0] += 1
 print('roads', len(roads), 'with OpenStreetMap lanes/width', nosm, '| extra parts from roads made of several OpenStreetMap ways', NSPLIT[0])
 # (Nov 27) real widths: measured across the City of Montréal's curb outlines where it has the street (city.py)
+CITYU = None
 try:
     import city as _city
     _rb = np.array([rd['g'].bounds for rd in roads]) if roads else np.zeros((1, 4))
     _cu = _city.load(os.path.join(D, 'city.json.gz'), (_rb[:, 0].min() - 30, _rb[:, 1].min() - 30, _rb[:, 2].max() + 30, _rb[:, 3].max() + 30))
     _city.widths(roads, _cu, log=lambda m: print(m, flush=True))
-    del _cu
+    CITYU = _cu
 except Exception as _e:
     print('city widths skipped:', _e, flush=True)
 # (Dec 1, replay of the Nov 30 drive: on the Champlain Bridge OpenStreetMap has 5 lanes but the City's outline gave
@@ -842,7 +843,33 @@ if rails:
             if abs(pts[i, 0] - landmarks.TOWER_X) < 10 and h[i] > 5: offs.append((float(pts[i, 1] - cz), rd['w'] / 2))   # (across the bridge, + = south side; and half the deck width)
     print('champlain cables', landmarks.champlain(layer, tile_of, rails, offs), 'decks', [(round(o, 1), w) for o, w in offs])
 print('merging road shapes...', flush=True)
-road_u = unary_union(flat_parts['road']); drive_u = unary_union(flat_parts['drive']).difference(road_u)
+road_u = unary_union(flat_parts['road'])
+# (Dec 18, Mazen: the exits look angular. The raw map data is straight; our shapes (a strip per road piece with square or
+# round ends) are what bend.) Where the City of Montréal has the real curb-to-curb outline, the ground road takes ITS shape:
+# our road is replaced inside the city's outline (and 1 m around it), and the city's outline is used wherever it lies within
+# 4 m of one of our ground roads (so bridges and other levels of the city's flat map do not paint asphalt on the ground).
+# Our own shape stays wherever the city has no outline (other towns, intersections, private roads).
+NCITYCELL = 0; CITYSHAPED = False
+if CITYU is not None and not os.environ.get('MAPKOON_NO_CITYSHAPE'):
+  try:
+    from shapely import clip_by_rect as _cbr
+    _x0, _z0, _x1, _z1 = road_u.bounds; _G = 250.0; _pad = 8.0; _out = []
+    for _i in range(int(math.floor(_x0 / _G)), int(math.floor(_x1 / _G)) + 1):
+        for _j in range(int(math.floor(_z0 / _G)), int(math.floor(_z1 / _G)) + 1):
+            _rc = _cbr(road_u, _i * _G - _pad, _j * _G - _pad, (_i + 1) * _G + _pad, (_j + 1) * _G + _pad)
+            if _rc.is_empty: continue
+            _cc = _cbr(CITYU, _i * _G - _pad - 4, _j * _G - _pad - 4, (_i + 1) * _G + _pad + 4, (_j + 1) * _G + _pad + 4)
+            if _cc.is_empty: _piece = _rc
+            else:
+                _piece = unary_union([_rc.difference(_cc.buffer(1.0)), _cc.intersection(_rc.buffer(4.0))]); NCITYCELL += 1
+            _out.append(_cbr(_piece, _i * _G, _j * _G, (_i + 1) * _G, (_j + 1) * _G))
+    _new = unary_union(_out).buffer(0.02).buffer(-0.02)
+    print('ground road reshaped by the city outline in', NCITYCELL, 'cells; area', round(road_u.area), '->', round(_new.area), 'm2', flush=True)
+    road_u = _new
+    CITYSHAPED = True
+  except Exception as _e:
+    print('city outline shape skipped:', _e, flush=True)
+drive_u = unary_union(flat_parts['drive']).difference(road_u)
 flat_poly(road_u, 0.06, ASPH, 'road'); flat_poly(drive_u, 0.055, [70, 73, 80], 'road')
 # piers: the first spot near each one that is clear of the roads below
 from shapely.prepared import prep
@@ -947,6 +974,7 @@ try:
     if not g_.is_empty:
         flat_poly(g_, CURB_Y1, [198, 198, 192], 'walk'); curb_faces(g_.simplify(0.1), [232, 232, 228], 'walk'); NGWALK = round(g_.area)
     cu = unary_union(curbs).difference(road_u) if curbs else Polygon()
+    if CITYSHAPED and not cu.is_empty: cu = cu.intersection(road_u.buffer(0.8))   # (the old strips' curbs no longer float in the city's gores)
     if not g_.is_empty and not cu.is_empty: cu = cu.difference(g_)
     if not cu.is_empty: flat_poly(cu, 0.065, [154, 158, 163], 'road'); NCURB = round(cu.area)
     print('curbs and sidewalks took %.0f s' % (_tm.time() - _t0), flush=True)
@@ -1110,6 +1138,9 @@ def edge_covered(ri, x, z, y, t):
     return False
 
 
+PAINT_GATE = prep(road_u.buffer(0.35)) if CITYSHAPED else None
+
+
 def dashes(pts, hh, off, dash, gap, half_w, col, ri=None, edge=False):
     """a painted line 'off' metres to the side of the centre, dashed (gap>0) or solid"""
     if len(pts) < 2: return
@@ -1152,6 +1183,10 @@ def dashes(pts, hh, off, dash, gap, half_w, col, ri=None, edge=False):
             # (the piece's ends too: a piece half on the other road would still poke across its line)
             if ok and ri is not None:
                 ok = not any(on_other(ri, float(np.interp(q, seg_len, c[:, 0])), float(np.interp(q, seg_len, c[:, 1])), float(np.interp(q, seg_len, hh))) for q in (s, m, e))
+        if ok and PAINT_GATE is not None:
+            # (Dec 18) on ground roads the line must lie on the (city-shaped) asphalt: no paint across a gore or the grass
+            if float(np.interp(m, seg_len, hh)) < 0.5:
+                ok = all(PAINT_GATE.contains(Point(float(np.interp(q, seg_len, c[:, 0])), float(np.interp(q, seg_len, c[:, 1])))) for q in (s, m, e))
         if ri is not None: TRY[ri] = TRY.get(ri, 0) + 1
         if not ok:
             flush()
